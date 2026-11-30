@@ -50,6 +50,9 @@ const short = (a: string) => (a.length > 20 ? `${a.slice(0, 10)}…${a.slice(-6)
 const sha256 = async (b: Uint8Array) => new Uint8Array(await crypto.subtle.digest("SHA-256", b));
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const errText = (e: unknown) => String((e as any)?.message ?? e).replace(/\s+/g, " ").slice(0, 220);
+/** QoreX refuses a request for a network other than the one it is on. Say how to switch, not what failed. */
+const wrongNetwork = (t: string) => /does not match the active network|qorechain-vladi/i.test(t);
+const SWITCH = "QoreX is on mainnet. Open QoreX → Settings → turn on developer mode → pick Testnet (diana), then press the button again. Nothing was signed.";
 
 async function waitForQorex(ms = 2500): Promise<Qorex | undefined> {
   const t = Date.now();
@@ -79,7 +82,7 @@ async function connect() {
     const key = await q.native.getKey(CHAIN_ID);
     S.address = key.bech32Address;
   } catch (e) {
-    return setStatus("connect", "fail", /4001|reject/i.test(errText(e)) ? "You declined the connection." : `QoreX said: ${errText(e)}. Is it on testnet (developer mode → testnet)?`);
+    return setStatus("connect", "fail", wrongNetwork(errText(e)) ? SWITCH : /4001|reject/i.test(errText(e)) ? "You declined the connection." : `QoreX said: ${errText(e)}. Is it on testnet (developer mode → testnet)?`);
   }
   try {
     const [pq, bal] = await Promise.all([
@@ -135,7 +138,7 @@ async function bind() {
   } catch (e) {
     const t = errText(e);
     S.binding = { message, verified: false, possessionProven: false, signatureType: "" };
-    setStatus("bind", "fail", /4001|reject/i.test(t) ? "You declined the signature." : `Not verified: ${t}`);
+    setStatus("bind", "fail", wrongNetwork(t) ? SWITCH : /4001|reject/i.test(t) ? "You declined the signature." : `Not verified: ${t}`);
   }
   render();
 }
@@ -165,6 +168,7 @@ async function register() {
     const declined = /4001|signature rejected/i.test(t);
     S.registry = { ok: false, reason: declined ? "you declined" : t };
     // A refusal by the wallet is a real answer, not a crash: the binding in cue 3 is the fallback.
+    if (wrongNetwork(t)) { S.registry = null; return setStatus("register", "fail", SWITCH); }
     setStatus("register", declined ? "fail" : "warn", declined ? "You declined the transaction." : `QoreX wouldn't send it: ${t}`);
   }
   render();
