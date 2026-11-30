@@ -7,7 +7,10 @@
     "test": "echo \"Error: no test specified\" && exit 1",
     "spike:offline": "node spike/offline.mjs",
     "spike:testnet": "node spike/testnet.mjs",
-    "wallets": "node spike/wallets.mjs"
+    "wallets": "node spike/wallets.mjs",
+    "dev": "vite",
+    "build": "vite build",
+    "e2e": "node e2e/soundcheck.mjs"
   },
   "keywords": [],
   "author": "",
@@ -22,5 +25,10 @@
     "cosmjs-types": "^0.11.0"
   },
   "type": "module",
-  "private": "true"
+  "private": "true",
+  "devDependencies": {
+    "playwright": "^1.65.0",
+    "typescript": "^5.8.3",
+    "vite": "^6.3.5"
+  }
 }
