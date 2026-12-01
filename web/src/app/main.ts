@@ -283,7 +283,7 @@ function glyph(seed: string, cls = "glyph") {
 
 function header() {
   return `<header class="top">
-    <a class="mark" href="#/" aria-label="Blind Until Scored, home"><svg width="20" height="20" viewBox="0 0 18 18" fill="none" aria-hidden="true"><circle cx="9" cy="9" r="7.25" stroke="currentColor" stroke-width="1.5"/><path d="M9 1.75a7.25 7.25 0 0 1 0 14.5z" fill="currentColor"/></svg><span>Blind Until Scored</span></a>
+    <a class="mark" href="#/" aria-label="Blind Panel, home"><svg width="20" height="20" viewBox="0 0 18 18" fill="none" aria-hidden="true"><circle cx="9" cy="9" r="7.25" stroke="currentColor" stroke-width="1.5"/><path d="M9 1.75a7.25 7.25 0 0 1 0 14.5z" fill="currentColor"/></svg><span>Blind Panel</span></a>
     <nav class="nav">
       <a href="#/rehearse/hiring">Rehearse</a>
       <a href="#/new">New round</a>

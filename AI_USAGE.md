@@ -1,6 +1,6 @@
 # How AI was used
 
-Blind Until Scored was built by one person working with **Claude (Claude Code, Opus 5.5)** as a pair programmer, from 1 to 2 December 2026.
+Blind Panel was built by one person working with **Claude (Claude Code, Opus 5.5)** as a pair programmer, from 1 to 2 December 2026.
 
 ## What the builder did
 

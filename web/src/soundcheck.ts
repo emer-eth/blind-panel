@@ -1,4 +1,4 @@
-// Soundcheck: can a QoreX wallet carry a post-quantum sealing key for Blind Until Scored?
+// Soundcheck: can a QoreX wallet carry a post-quantum sealing key for Blind Panel?
 //
 // QoreX signs and sends, but it does not decrypt for websites. So the sealing key (ML-KEM-1024) is made and
 // kept in this browser, bound to the wallet with a hybrid ML-DSA-87 message signature, and, if QoreX allows
@@ -284,7 +284,7 @@ function render() {
   <header class="top">
     <div class="mark">
       <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M7 6h18v13c0 4-4 7-9 7s-9-3-9-7z" fill="none" stroke="currentColor" stroke-width="2.4"/><path d="M11 11v9M16 11v11M21 11v9" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>
-      <span>Blind Until Scored</span>
+      <span>Blind Panel</span>
     </div>
     <span class="net"><i></i>QoreChain testnet · diana</span>
   </header>

@@ -1,10 +1,12 @@
-# Blind Until Scored
+# Blind Panel
 
 **Judge the work. Then meet the person.**
 
-Blind Until Scored runs blind reviews on QoreChain with post-quantum cryptography. Every application is sealed in two envelopes with ML-KEM-1024. The panel can open the work. Scores are sealed too, so no reviewer can follow another. Names, schools and past employers stay sealed until every score is locked and revealed on chain, and the block order proves it.
+Blind Panel runs blind reviews on QoreChain with post-quantum cryptography. Every application is sealed in two envelopes with ML-KEM-1024. The panel can open the work. Scores are sealed too, so no reviewer can follow another. Names, schools and past employers stay sealed until every score is locked and revealed on chain, and the block order proves it.
 
 Built for **Build Before Q-Day**, category **Encrypted Apps**. Testnet only (`qorechain-diana`).
+
+The project started as *Blind Until Scored*. On-chain identifiers keep that name (`blind-until-scored`, the `bus1` memos and the signed key-binding message), so every existing round still verifies.
 
 - Live: https://blind-until-scored.vercel.app
 - Rehearse a full round in about 90 seconds, with no wallet: open the site and press **Rehearse a round**.
