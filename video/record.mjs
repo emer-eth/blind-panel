@@ -1,8 +1,11 @@
 // Records the demo video: a real rehearsal round on testnet, driven in a browser, with captions, a cursor
 // and title cards drawn into the page. Long waits for blocks are cut out (a chip says so). Then ffmpeg encodes it.
 //   CHROME="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" node video/record.mjs
+// With ELEVENLABS_API_KEY set, every caption and card is also narrated (voice VOICE, default Brian) and mixed in.
+// Clips are cached in video/vo/ by their text, so a re-take only pays for lines that changed.
 import { chromium } from "playwright";
-import { mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { mkdirSync, writeFileSync, rmSync, existsSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 
 const URL = process.env.URL ?? "https://blind-until-scored.vercel.app/";
@@ -32,8 +35,44 @@ const resume = () => { if (paused) { offset += now() - pausedAt; paused = false;
 // ---- helpers
 const wait = (ms) => page.waitForTimeout(ms);
 const ov = (fn, ...a) => page.evaluate(([fn, a]) => window.__v[fn](...a), [fn, a]);
-const cap = async (kicker, text, hold = 0) => { await ov("caption", kicker, text); if (hold) await wait(hold); };
-const card = async (html, ms, stay = false) => { await ov("card", html); await wait(ms); if (!stay) { await ov("card", null); await wait(500); } };
+// ---- narration: one clip per caption, never overlapping; fetching a clip is cut from the timeline
+const KEY = process.env.ELEVENLABS_API_KEY, VO = `${OUT}vo/`, voices = [];
+let voiceEnd = 0, voiceId = process.env.VOICE_ID ?? null;
+mkdirSync(VO, { recursive: true });
+const spoken = (t) => t.replace(/ML-KEM-1024/g, "ML-KEM ten twenty-four").replace(/ML-DSA-87/g, "ML-DSA eighty-seven").replace(/SHA-256/g, "SHA two fifty-six")
+  .replace(/secp256k1/g, "sec-p two five six k one").replace(/1 uqor/g, "one micro-QOR").replace(/#(\d)/g, "number $1").replace(/ · /g, ", ");
+const probe = (f) => Number(execFileSync("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", f]).toString());
+async function tts(text) {
+  const f = `${VO}${createHash("sha1").update(text).digest("hex").slice(0, 16)}.mp3`;
+  if (!existsSync(f)) {
+    const H = { "xi-api-key": KEY, "content-type": "application/json" };
+    if (!voiceId) {
+      const want = (process.env.VOICE ?? "Brian").toLowerCase();
+      const { voices: vs } = await (await fetch("https://api.elevenlabs.io/v1/voices", { headers: H })).json();
+      voiceId = (vs.find((v) => v.name.toLowerCase() === want) ?? vs.find((v) => v.name.toLowerCase().startsWith(want)))?.voice_id;
+      if (!voiceId) throw new Error(`no voice ${want} on the ElevenLabs account`);
+    }
+    const r = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${voiceId}?output_format=mp3_44100_128`, { method: "POST", headers: H,
+      body: JSON.stringify({ text, model_id: "eleven_multilingual_v2", voice_settings: { stability: 0.5, similarity_boost: 0.75, style: 0.15, use_speaker_boost: true, speed: 1.05 } }) });
+    if (!r.ok) throw new Error(`ElevenLabs ${r.status}: ${await r.text()}`);
+    writeFileSync(f, Buffer.from(await r.arrayBuffer()));
+  }
+  return { f, dur: probe(f) };
+}
+async function voice(say) {
+  if (!KEY || !say) return null;
+  const gap = voiceEnd + 0.3 - (now() - offset);
+  if (gap > 0) await wait(gap * 1000);
+  pause(); const v = await tts(spoken(say)); resume();
+  return v;
+}
+function start(v) { if (!v) return; const at = now() - offset; voices.push({ file: v.f, at }); voiceEnd = at + v.dur; }
+const cap = async (kicker, text, hold = 0, say = text) => { const v = text ? await voice(say) : null; await ov("caption", kicker, text); start(v); if (hold) await wait(hold); };
+const card = async (html, ms, stay = false, say) => {
+  const v = await voice(say); await ov("card", html); start(v);
+  await wait(Math.max(ms, v ? (v.dur + 0.9) * 1000 : 0));
+  if (!stay) { await ov("card", null); await wait(500); }
+};
 async function aim(loc, ms = 700) {
   await loc.scrollIntoViewIfNeeded().catch(() => {});
   const b = await loc.boundingBox();
@@ -67,8 +106,8 @@ await cdp.send("Page.startScreencast", { format: "jpeg", quality: 92, maxWidth: 
 await page.goto(URL); await page.waitForSelector("h1"); await wait(600);
 
 await ov("card", "<div></div>"); await wait(700); const startT = now() - offset;
-await card(`<div class="logo"></div><h1>Blind Panel</h1><p class="lead">Judge the work. Meet the person after.</p><p class="meta">Post-quantum blind review on QoreChain · ML-KEM-1024 · ML-DSA-87</p>`, 5200, true);
-await card(`<p class="k">The problem</p><h2>Blind review runs on a promise.</h2><ul><li>Someone holds the CVs and says they won't look.</li><li>Reviewers see each other's scores and follow them.</li><li>Nobody can prove the order things happened in.</li></ul><p class="lead s">Blind Panel makes that order a fact anyone can check on chain.</p>`, 7800);
+await card(`<div class="logo"></div><h1>Blind Panel</h1><p class="lead">Judge the work. Meet the person after.</p><p class="meta">Post-quantum blind review on QoreChain · ML-KEM-1024 · ML-DSA-87</p>`, 5200, true, "Blind Panel. Judge the work, and meet the person after.");
+await card(`<p class="k">The problem</p><h2>Blind review runs on a promise.</h2><ul><li>Someone holds the CVs and says they won't look.</li><li>Reviewers see each other's scores and follow them.</li><li>Nobody can prove the order things happened in.</li></ul><p class="lead s">Blind Panel makes that order a fact anyone can check on chain.</p>`, 7800, false, "Blind review runs on a promise. Someone holds the CVs and says they won't look. Reviewers see each other's scores, and follow them. And nobody can prove the order things happened in. Blind Panel makes that order a fact anyone can check on chain.");
 
 // landing
 await cap("The idea", "Two sealed envelopes per application. The panel opens the work. Names open only after every score is final.", 4200);
@@ -84,7 +123,7 @@ for (const [sel, kicker, text, ms] of [
 await page.evaluate(() => window.scrollTo({ top: 0, behavior: "smooth" })); await wait(900);
 await ov("caption", null);
 
-await card(`<p class="k">Live demo</p><h2>A full hiring round on QoreChain testnet.</h2><p class="lead s">Five test wallets: an organizer, two reviewers, two applicants.<br>Every step below is a real hybrid-signed transaction.</p>`, 5000);
+await card(`<p class="k">Live demo</p><h2>A full hiring round on QoreChain testnet.</h2><p class="lead s">Five test wallets: an organizer, two reviewers, two applicants.<br>Every step below is a real hybrid-signed transaction.</p>`, 5000, false, "Here's a full hiring round on QoreChain testnet. Five test wallets: an organizer, two reviewers and two applicants. Every step is a real transaction.");
 
 // set the stage
 await click(page.getByRole("link", { name: /Rehearse a round/ }).first());
@@ -172,9 +211,10 @@ await cap("The ledger", "Every step is a 1 uqor transfer to the round's mailbox,
 await page.keyboard.press("Escape"); await wait(400);
 await ov("caption", null);
 
-await card(`<p class="k">Post-quantum, end to end</p><table><tr><td>Sealed envelopes</td><td>ML-KEM-1024 · QoreSeal</td></tr><tr><td>Key binding</td><td>ML-DSA-87 hybrid signature, verified by the chain</td></tr><tr><td>Every transaction</td><td>secp256k1 + ML-DSA-87 hybrid</td></tr><tr><td>Recipient keys</td><td>QoreChain KEM registry</td></tr></table>`, 6500, true);
-await card(`<div class="logo"></div><h1>Blind Panel</h1><p class="lead">Judge the work. Meet the person after.</p><p class="meta">blind-until-scored.vercel.app · press Rehearse a round</p>`, 5000, true);
+await card(`<p class="k">Post-quantum, end to end</p><table><tr><td>Sealed envelopes</td><td>ML-KEM-1024 · QoreSeal</td></tr><tr><td>Key binding</td><td>ML-DSA-87 hybrid signature, verified by the chain</td></tr><tr><td>Every transaction</td><td>secp256k1 + ML-DSA-87 hybrid</td></tr><tr><td>Recipient keys</td><td>QoreChain KEM registry</td></tr></table>`, 6500, true, "Post-quantum end to end. Envelopes sealed with ML-KEM-1024. Keys bound with ML-DSA-87 signatures the chain verifies. Every transaction hybrid-signed. And recipient keys in QoreChain's KEM registry.");
+await card(`<div class="logo"></div><h1>Blind Panel</h1><p class="lead">Judge the work. Meet the person after.</p><p class="meta">blind-until-scored.vercel.app · press Rehearse a round</p>`, 5000, true, "Blind Panel. Judge the work. Meet the person after. Try a round yourself at blind until scored dot vercel dot app.");
 
+{ const left = voiceEnd + 0.8 - (now() - offset); if (left > 0) await wait(left * 1000); }
 const stopT = now() - offset;
 await cdp.send("Page.stopScreencast");
 await wait(300);
@@ -187,11 +227,22 @@ frames[0].t = startT;
 const end = stopT;
 const list = frames.map((f, i) => `file '${f.file}'\nduration ${((frames[i + 1]?.t ?? end) - f.t).toFixed(4)}`).join("\n") + `\nfile '${frames.at(-1).file}'\n`;
 writeFileSync(`${OUT}frames.txt`, "ffconcat version 1.0\n" + list);
-const total = end - frames[0].t;
+const total = end - startT;
 execFileSync("ffmpeg", ["-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", `${OUT}frames.txt`,
   "-vf", `scale=1920:1080:flags=lanczos,fps=30,fade=t=in:st=0:d=0.6,fade=t=out:st=${(total - 0.8).toFixed(2)}:d=0.8,format=yuv420p`,
   "-c:v", "libx264", "-preset", "slow", "-crf", "18", "-movflags", "+faststart", `${OUT}blind-panel-demo.mp4`], { stdio: "inherit" });
-console.log(`wrote ${OUT}blind-panel-demo.mp4 (${total.toFixed(1)} s)`);
+writeFileSync(`${OUT}voices.json`, JSON.stringify(voices.map((v) => ({ file: v.file, at: +(v.at - startT).toFixed(3) })), null, 1));
+if (voices.length) {
+  const silent = `${OUT}silent.mp4`;
+  execFileSync("mv", [`${OUT}blind-panel-demo.mp4`, silent]);
+  const ins = voices.flatMap((v) => ["-i", v.file]);
+  const f = voices.map((v, i) => `[${i + 1}:a]adelay=${Math.max(0, Math.round((v.at - startT) * 1000))}:all=1[a${i}]`).join(";")
+    + `;${voices.map((_, i) => `[a${i}]`).join("")}amix=inputs=${voices.length}:normalize=0:duration=longest,loudnorm=I=-16:TP=-1.5,apad[aout]`;
+  execFileSync("ffmpeg", ["-y", "-loglevel", "error", "-i", silent, ...ins, "-filter_complex", f, "-map", "0:v", "-map", "[aout]",
+    "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-t", total.toFixed(2), "-movflags", "+faststart", `${OUT}blind-panel-demo.mp4`], { stdio: "inherit" });
+  rmSync(silent);
+}
+console.log(`wrote ${OUT}blind-panel-demo.mp4 (${total.toFixed(1)} s, ${voices.length} voice lines)`);
 
 // ---- the overlay: captions, cursor, title cards, the "sped up" chip
 function OVERLAY() {

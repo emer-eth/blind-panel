@@ -1,3 +1,6 @@
 frames/
 frames*.txt
 *.mp4
+vo/
+voices.json
+last-run.log
