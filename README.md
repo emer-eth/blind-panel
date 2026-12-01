@@ -7,7 +7,7 @@ Blind Until Scored runs blind reviews on QoreChain with post-quantum cryptograph
 Built for **Build Before Q-Day**, category **Encrypted Apps**. Testnet only (`qorechain-diana`).
 
 - Live: https://blind-until-scored.vercel.app
-- Rehearse a full round in about 90 seconds, with no wallet: open the site and press **Rehearse a hiring round**.
+- Rehearse a full round in about 90 seconds, with no wallet: open the site and press **Rehearse a round**.
 - Soundcheck (tests a real QoreX wallet): `/soundcheck.html`
 
 ## Why order matters
