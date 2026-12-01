@@ -267,3 +267,57 @@ td.tot { font-weight: 600; }
 .countdown.shut .cd-k { color: var(--stamp); }
 .countdown.shut .cd-v { display: none; }
 @media (max-width: 620px) { .countdown { grid-template-columns: 1fr; } .cd-u b { font-size: 28px; } }
+
+/* ---------- templates, leak check, recusal ---------- */
+.guard { padding: 44px 0 0; }
+.guard .lede { margin: -6px 0 18px; }
+.use-grid.three { grid-template-columns: repeat(3, 1fr); }
+.qn { display: inline-grid; place-items: center; min-width: 20px; height: 20px; margin-right: 8px; border-radius: 3px; background: var(--ink); color: var(--sheet); font: 600 11px var(--mono); vertical-align: 1px; }
+.qa { display: grid; gap: 6px; font-size: 14.5px; font-weight: 500; color: var(--ink); }
+.qa > span { line-height: 1.4; }
+.wc { font: 11.5px var(--mono); color: var(--mute); justify-self: end; }
+.wc.over { color: var(--stamp); font-weight: 600; }
+.choice { border: 0; padding: 0; margin: 0; }
+.choice legend { font-size: 14.5px; font-weight: 500; color: var(--ink); padding: 0; margin-bottom: 8px; }
+.opts { display: flex; flex-wrap: wrap; gap: 6px; }
+.opt { position: relative; }
+.opt input { position: absolute; opacity: 0; inset: 0; cursor: pointer; }
+.opt span { display: inline-block; font: 500 13.5px var(--sans); padding: 6px 12px; border: 1px solid var(--rule); border-radius: 999px; background: var(--sheet); }
+.opt input:checked + span { background: var(--ink); color: var(--sheet); border-color: var(--ink); }
+.opt input:focus-visible + span { outline: 2px solid var(--stamp); outline-offset: 2px; }
+.leaks { grid-column: 1 / -1; padding: 12px 14px; border: 1px solid var(--rule); border-radius: 4px; background: var(--paper); font-size: 14px; }
+.leak-list { grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); }
+.leak-ok { margin: 0; color: var(--ok); }
+.leak-head { margin: 0 0 8px; color: var(--stamp); }
+.leak-head b { color: var(--stamp); }
+.leak-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.leak-list li { display: grid; grid-template-columns: auto 1fr auto; gap: 2px 10px; align-items: center; background: var(--sheet); border: 1px solid rgba(200, 52, 31, 0.35); border-radius: 4px; padding: 8px 10px; }
+.leak-q { font: 600 11px var(--mono); text-transform: uppercase; letter-spacing: 0.06em; color: var(--mute); }
+.leak-ctx { grid-column: 1 / 3; grid-row: 2; font-size: 13.5px; color: var(--ink-2); word-break: break-word; }
+.leak-ctx mark { background: var(--hl); color: var(--ink); padding: 0 2px; border-radius: 2px; box-shadow: inset 0 -2px 0 var(--stamp); }
+.leak-why { font: 11.5px var(--mono); color: var(--stamp); }
+.leak-list .btn { grid-row: 1 / 3; grid-column: 3; }
+.apply .env-form { gap: 14px; }
+.answers dt { font-weight: 500; color: var(--ink-2); }
+.plain.answers { grid-template-columns: 1fr; gap: 4px; }
+.plain.answers dd { margin: 0 0 12px 28px; }
+.recuse { margin-top: 10px; }
+.recuse.confirm { padding: 10px 12px; border: 1px solid var(--ink); border-radius: 4px; background: var(--paper); }
+.recuse.confirm p { margin: 0; font-size: 14px; }
+.link-btn { background: none; border: 0; padding: 0; font: 500 13.5px var(--sans); color: var(--ink-2); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.link-btn:hover { color: var(--stamp); }
+tr.recused td, tr.recused th { color: var(--mute); }
+tr.recused td:first-of-type { font-family: var(--sans); font-style: italic; }
+.e-recuse .e-k { border-style: dashed; color: var(--mute); }
+.qedit { gap: 12px; }
+.qedit .fine { margin: 0; }
+.qrow { display: grid; grid-template-columns: 24px 1fr; gap: 6px 8px; padding-top: 10px; border-top: 1px solid var(--rule-2); }
+.qrow .qn { margin-top: 10px; }
+.qmeta { grid-column: 2; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.qmeta input:not([type="number"]) { flex: 1; min-width: 160px; }
+.qmeta .inline { display: flex !important; align-items: center; gap: 6px; font-size: 13px; white-space: nowrap; }
+.qmeta .inline input { width: 80px; }
+select { font: 14px var(--sans); color: var(--ink); background: var(--sheet); border: 1px solid var(--rule); border-radius: 6px; padding: 8px 10px; }
+.switch-mode { flex-wrap: wrap; }
+@media (max-width: 980px) { .use-grid.three { grid-template-columns: 1fr; } }
+@media (max-width: 620px) { .plain.answers dd { margin-left: 0; } .leak-list li { grid-template-columns: 1fr; } .leak-list .btn { grid-row: auto; grid-column: 1; justify-self: start; } .leak-ctx { grid-column: 1; grid-row: auto; } }

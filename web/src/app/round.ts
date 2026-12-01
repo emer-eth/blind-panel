@@ -9,6 +9,7 @@ import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils.js";
 import { bech32 } from "@scure/base";
 import { fromBase64Url, toBase64Url } from "@qorechain/qoreseal";
 import { REST } from "../../../lib/tx.mjs";
+import { LEGACY_QUESTIONS, MODES, type Mode, type Question } from "./presets";
 
 export const TAG = "bus1";
 export const APP = "blind-until-scored";
@@ -84,11 +85,13 @@ export type Criterion = { name: string; weight: number };
 export type Candidate = {
   n: number; address: string; entry: Entry; doc: any;
   scores: Map<string, { values: number[]; entry: Entry }>;
+  /** Reviewers who said they recognised this applicant; their scores for them don't count. */
+  recused: Map<string, Entry>;
   unveil?: { entry: Entry; doc: any };
 };
 export type Round = {
   id: string; mailbox: string; entries: Entry[];
-  doc?: any; open?: Entry; organizer?: string; panel: string[]; criteria: Criterion[]; mode: "hiring" | "tender";
+  doc?: any; open?: Entry; organizer?: string; panel: string[]; criteria: Criterion[]; mode: Mode; questions: Question[];
   keys: Map<string, { kemPub: Uint8Array; entry: Entry; doc: any; sha: string }>;
   keysReadyAt?: number; closesAt?: number; candidates: Candidate[]; lock?: Entry; lockDoc?: any;
   stage: "none" | "panel" | "applications" | "locked" | "unveiled";
@@ -97,7 +100,7 @@ export type Round = {
 export const panelFingerprint = (keys: Uint8Array[]) => shaHex(keys.map((k) => shaHex(k)).join(","));
 
 export async function foldRound(id: string, entries: Entry[]): Promise<Round> {
-  const R: Round = { id, mailbox: mailbox(id), entries, panel: [], criteria: [], mode: "hiring", keys: new Map(), candidates: [], stage: "none" };
+  const R: Round = { id, mailbox: mailbox(id), entries, panel: [], criteria: [], mode: "hiring", questions: [], keys: new Map(), candidates: [], stage: "none" };
   const shaOf = (e: Entry) => (e.kind === "score" ? null : e.args[e.kind === "unveil" ? 1 : 0]);
   await Promise.all(entries.map(async (e) => { const s = shaOf(e); if (s && /^[0-9a-f]{64}$/.test(s)) e.doc = await getDoc(s); }));
 
@@ -110,7 +113,8 @@ export async function foldRound(id: string, entries: Entry[]): Promise<Round> {
       if (!d || d.kind !== "round" || d.id !== id) { bad(e, "its document is missing or isn't this round"); continue; }
       if (d.organizer !== e.sender) { bad(e, "sent by someone other than the organizer it names"); continue; }
       if (!Array.isArray(d.panel) || !d.panel.length || !Array.isArray(d.criteria) || !d.criteria.length) { bad(e, "no panel or criteria"); continue; }
-      R.open = e; R.doc = d; R.organizer = d.organizer; R.panel = d.panel; R.criteria = d.criteria; R.mode = d.mode === "tender" ? "tender" : "hiring";
+      R.open = e; R.doc = d; R.organizer = d.organizer; R.panel = d.panel; R.criteria = d.criteria; R.mode = MODES.includes(d.mode) ? d.mode : "hiring";
+      R.questions = Array.isArray(d.questions) && d.questions.length ? d.questions : LEGACY_QUESTIONS;
       const close = Date.parse(d.closesAt ?? "");
       if (Number.isFinite(close)) R.closesAt = close;
       e.ok = true; continue;
@@ -138,7 +142,7 @@ export async function foldRound(id: string, entries: Entry[]): Promise<Round> {
         if (!d || d.kind !== "apply" || d.round !== id || d.candidate !== e.sender || !d.work || !d.who || !/^[0-9a-f]{64}$/.test(d.commit ?? "")) { bad(e, "its application document doesn't match"); break; }
         const fp = panelFingerprint(R.panel.map((p) => R.keys.get(p)!.kemPub));
         if (d.panelKeys !== fp) { bad(e, "sealed to a different set of panel keys"); break; }
-        R.candidates.push({ n: R.candidates.length + 1, address: e.sender, entry: e, doc: d, scores: new Map() });
+        R.candidates.push({ n: R.candidates.length + 1, address: e.sender, entry: e, doc: d, scores: new Map(), recused: new Map() });
         e.ok = true; break;
       }
       case "score": {
@@ -148,9 +152,21 @@ export async function foldRound(id: string, entries: Entry[]): Promise<Round> {
         if (!c) { bad(e, "no such candidate yet"); break; }
         const values = (e.args[1] ?? "").split(",").map(Number);
         if (values.length !== R.criteria.length || values.some((v) => !Number.isInteger(v) || v < 1 || v > 10)) { bad(e, "scores must be 1–10 for each criterion"); break; }
+        if (c.recused.has(e.sender)) { bad(e, "this reviewer had stepped aside for this applicant"); break; }
         const prev = c.scores.get(e.sender);
         if (prev) prev.entry.note = "replaced by a later score";
         c.scores.set(e.sender, { values, entry: e });
+        e.ok = true; break;
+      }
+      case "recuse": {
+        if (!inPanel) { bad(e, "not on the panel"); break; }
+        if (R.lock) { bad(e, "after the lock"); break; }
+        const c = R.candidates.find((x) => String(x.n) === e.args[0]);
+        if (!c) { bad(e, "no such applicant yet"); break; }
+        if (c.recused.has(e.sender)) { bad(e, "already stepped aside"); break; }
+        const prev = c.scores.get(e.sender);
+        if (prev) { prev.entry.note = "withdrawn: the reviewer later said they recognised this applicant"; c.scores.delete(e.sender); }
+        c.recused.set(e.sender, e);
         e.ok = true; break;
       }
       case "lock": {
@@ -198,6 +214,10 @@ export function orderChecks(R: Round) {
   return [
     { ok: !!R.keysReadyAt && (!firstApply || R.keysReadyAt < firstApply), wait: !R.keysReadyAt, text: R.keysReadyAt ? `Panel keys bound at block ${R.keysReadyAt}${firstApply ? `, before the first application at ${firstApply}` : ""}` : "Panel keys not all published yet" },
     ...closing,
+    ...(() => {
+      const rec = R.candidates.flatMap((c) => [...c.recused.values()]);
+      return rec.length ? [{ ok: true, wait: false, text: `${rec.length} reviewer${rec.length > 1 ? "s" : ""} stepped aside after recognising an applicant; ${rec.length > 1 ? "their scores" : "that score"} for them ${rec.length > 1 ? "don't" : "doesn't"} count` }] : [];
+    })(),
     { ok: !!R.lock && scores.every((h) => h < R.lock!.height), wait: !R.lock, text: R.lock ? `All ${scores.length} counted scores signed before the lock at block ${R.lock.height}` : `${scores.length} score${scores.length === 1 ? "" : "s"} signed; not locked yet` },
     { ok: !!R.lock && unveils.length > 0 && unveils.every((h) => h > R.lock!.height), wait: !unveils.length, text: unveils.length ? `${unveils.length} of ${R.candidates.length} identities opened, all after block ${R.lock?.height}` : "No identity opened yet" },
   ];

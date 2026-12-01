@@ -3,8 +3,9 @@ import {
   backupFile, cast, castMember, castOrNew, connectQorex, friendly, local, prepareCastMember, qorexActor, rehearsalActor, restoreFile, sealKeys,
   type Actor, type CastMember,
 } from "./actors";
-import { apply, checkKey, envelopeInfo, lock, openRound, publishKey, readWho, readWork, score, unveil, type KeyCheck } from "./flows";
-import { APPLICANTS, ROUND, WORDS, type Mode } from "./presets";
+import { apply, checkKey, envelopeInfo, lock, openRound, publishKey, readWho, readWork, recuse, score, unveil, type KeyCheck } from "./flows";
+import { findLeaks, redact, words, type Leak } from "./leaks";
+import { APPLICANTS, MODES, TEMPLATE, WORDS, type Mode, type Question } from "./presets";
 import { fetchLedger, foldRound, orderChecks, totals, weighted, type Entry, type Round } from "./round";
 
 const EXPLORER = "https://explore.qore.network";
@@ -23,6 +24,9 @@ const S = {
   keyChecks: new Map<string, KeyCheck>(),
   seen: new Set<string>(),
   autoplay: false,
+  questions: null as Question[] | null,
+  leakAck: false,
+  confirmRecuse: 0,
   setup: [] as { text: string; state: "wait" | "busy" | "done" | "fail"; note?: string }[],
 };
 
@@ -155,13 +159,16 @@ function nextCue(R: Round) {
   for (const r of reviewers) if (!R.keys.has(r.address)) return { who: r, text: `${r.label} binds a sealing key`, act: () => publishKey(rehearsalActor(r), R) };
   if (!R.lock) {
     for (const a of applicants) if (!R.candidates.some((x) => x.address === a.address)) {
-      const p = APPLICANTS[R.mode][a.preset!];
-      return { who: a, text: `${castLabel(R, a)} seals two envelopes and applies`, act: () => apply(rehearsalActor(a), R, p.work, p.who) };
+      const p = APPLICANTS[R.mode]?.[a.preset!];
+      if (!p) continue;
+      return { who: a, text: `${castLabel(R, a)} answers the questions and seals two envelopes`, act: () => apply(rehearsalActor(a), R, p.work, p.who) };
     }
-    for (const [ri, r] of reviewers.entries()) for (const cand of R.candidates) if (!cand.scores.has(r.address)) {
+    for (const [ri, r] of reviewers.entries()) for (const cand of R.candidates) if (!cand.scores.has(r.address) && !cand.recused.has(r.address)) {
       const a = applicants.find((x) => x.address === cand.address);
-      const values = a ? APPLICANTS[R.mode][a.preset!].scores[ri] : R.criteria.map(() => 7);
-      return { who: r, text: `${r.label} reads ${w.applicant.toLowerCase()} #${cand.n}'s work and signs a score`, act: () => score(rehearsalActor(r), R, cand.n, values) };
+      const preset = a ? APPLICANTS[R.mode]?.[a.preset!]?.scores[ri] : undefined;
+      if (preset === null) return { who: r, text: `${r.label} recognises ${w.applicant.toLowerCase()} #${cand.n} and steps aside`, act: () => recuse(rehearsalActor(r), R, cand.n) };
+      const values = preset ?? R.criteria.map(() => 7);
+      return { who: r, text: `${r.label} reads ${w.applicant.toLowerCase()} #${cand.n}'s answers and signs a score`, act: () => score(rehearsalActor(r), R, cand.n, values) };
     }
     return { who: org, text: "The organizer locks the scores", act: () => lock(rehearsalActor(org), R) };
   }
@@ -195,7 +202,7 @@ async function playAll() {
 }
 
 function setViewer(addr: string) {
-  if (addr !== S.viewer && !S.busy) S.toast = null;
+  if (addr !== S.viewer && !S.busy) { S.toast = null; S.leakAck = false; S.confirmRecuse = 0; for (const k of Object.keys(S.drafts)) if (k.startsWith("ap-") || k.startsWith("sc-")) delete S.drafts[k]; }
   S.viewer = addr;
   if (S.route.id) local.set(`bus:viewer:${S.route.id}`, addr);
   render();
@@ -231,7 +238,7 @@ async function rehearse(mode: Mode) {
     let id = "";
     await step(4, async () => {
       const org = c.find((m) => m.role === "organizer")!;
-      const r = await openRound(rehearsalActor(org), { ...ROUND[mode], panel: c.filter((m) => m.role === "reviewer").map((m) => m.address), closesAt: new Date(Date.now() + 15 * 60_000).toISOString() });
+      const r = await openRound(rehearsalActor(org), { ...TEMPLATE[mode], panel: c.filter((m) => m.role === "reviewer").map((m) => m.address), closesAt: new Date(Date.now() + 15 * 60_000).toISOString() });
       id = r.id;
       return `round ${id} at block ${r.height}`;
     });
@@ -310,6 +317,16 @@ function home() {
       </ol>
     </section>
 
+    <section class="guard">
+      <h2>Sealed names aren't enough</h2>
+      <p class="lede">A sharp reviewer can still spot someone from a link, a named employer or a familiar project. So the app guards the patterns too.</p>
+      <div class="use-grid three">
+        <div><b>Same questions for everyone</b><p>Organizers set the questions, word limits and fixed choices. Answers compare like for like and carry fewer personal fingerprints.</p></div>
+        <div><b>A leak check before sealing</b><p>The page checks the answers against the applicant's own envelope 2: their name, school, employer, contacts, plus links and handles. It runs in the browser, before anything is sealed.</p></div>
+        <div><b>"I think I know who this is"</b><p>A reviewer who recognises someone steps aside on chain. Their score for that applicant doesn't count, and the recusal is part of the public record.</p></div>
+      </div>
+    </section>
+
     <section class="uses">
       <h2>Where order matters</h2>
       <div class="use-grid">
@@ -327,7 +344,7 @@ function rehearsePage(mode: Mode) {
   const icon = (s: string) => (s === "done" ? "✓" : s === "busy" ? "◌" : s === "fail" ? "✕" : "·");
   return `<main class="narrow">
     <p class="eyebrow">Rehearsal · ${esc(w.round)}</p>
-    <h1 class="h-page">${esc(ROUND[mode].title)}</h1>
+    <h1 class="h-page">${esc(TEMPLATE[mode].title)}</h1>
     <p class="lede">A full round on the real testnet with five test wallets: an organizer, two reviewers and two ${esc(w.applicants.toLowerCase())}. You can play each part yourself or let it run.</p>
     <div class="switch-mode"><a class="${mode === "hiring" ? "on" : ""}" href="#/rehearse/hiring">Hiring</a><a class="${mode === "tender" ? "on" : ""}" href="#/rehearse/tender">Tender</a></div>
     ${S.setup.length ? `<ol class="setup">${S.setup.map((s) => `<li class="${s.state}"><span class="ic">${icon(s.state)}</span><div><p>${esc(s.text)}</p>${s.note ? `<p class="fine">${s.state === "fail" ? esc(s.note) : s.note}</p>` : ""}</div></li>`).join("")}</ol>` : ""}
@@ -336,17 +353,42 @@ function rehearsePage(mode: Mode) {
   </main>`;
 }
 
+function questionsDraft(mode: Mode): Question[] {
+  if (!S.questions) S.questions = structuredClone(TEMPLATE[mode].questions);
+  return S.questions;
+}
+
+function questionEditor(mode: Mode) {
+  const qs = questionsDraft(mode);
+  return `<fieldset class="qedit"><legend>Questions every applicant answers</legend>
+    <p class="fine">Same questions, word limits and fixed choices for everyone: answers compare like for like and carry fewer personal fingerprints.</p>
+    ${qs.map((q, i) => `<div class="qrow">
+      <span class="qn">${i + 1}</span>
+      <textarea rows="2" aria-label="Question ${i + 1}" data-q="${i}" data-field="prompt">${esc(q.prompt)}</textarea>
+      <div class="qmeta">
+        <select aria-label="Answer type ${i + 1}" data-q="${i}" data-field="kind"><option value="text" ${q.kind === "text" ? "selected" : ""}>Written answer</option><option value="choice" ${q.kind === "choice" ? "selected" : ""}>Pick one</option></select>
+        ${q.kind === "text"
+          ? `<label class="inline">Word limit <input type="number" min="10" max="1000" data-q="${i}" data-field="limit" value="${q.limit ?? 150}"></label>`
+          : `<input aria-label="Choices ${i + 1}, comma-separated" data-q="${i}" data-field="options" value="${esc((q.options ?? []).join(", "))}" placeholder="Choices, comma-separated">`}
+        <button type="button" class="btn ghost sm" data-act="q-remove" data-i="${i}" ${qs.length < 2 ? "disabled" : ""} aria-label="Remove question ${i + 1}">Remove</button>
+      </div>
+    </div>`).join("")}
+    <div class="row"><button type="button" class="btn ghost sm" data-act="q-add" ${qs.length >= 8 ? "disabled" : ""}>Add a question</button></div>
+  </fieldset>`;
+}
+
 function newPage() {
   const mode = (draft("new-mode", "hiring") as Mode);
-  const p = ROUND[mode];
+  const p = TEMPLATE[mode];
   return `<main class="narrow">
     <p class="eyebrow">New round · QoreX on testnet</p>
     <h1 class="h-page">Open a round</h1>
     ${!S.qorex ? `<p class="lede">Connect QoreX first. On the phone, open this page in the QoreX app's browser with testnet selected.</p><div class="row"><button class="btn ink" data-act="qorex">Connect QoreX</button></div>` : `
     <form class="form" data-form="new">
-      <div class="switch-mode"><button type="button" class="${mode === "hiring" ? "on" : ""}" data-act="new-mode" data-mode="hiring">Hiring</button><button type="button" class="${mode === "tender" ? "on" : ""}" data-act="new-mode" data-mode="tender">Tender</button></div>
+      <div class="switch-mode" role="group" aria-label="Template">${MODES.map((m) => `<button type="button" class="${mode === m ? "on" : ""}" data-act="new-mode" data-mode="${m}">${WORDS[m].name}</button>`).join("")}</div>
       <label>Title<input data-draft="new-title" value="${esc(draft("new-title", p.title))}"></label>
       <label>Brief<textarea rows="3" data-draft="new-brief">${esc(draft("new-brief", p.brief))}</textarea></label>
+      ${questionEditor(mode)}
       <fieldset><legend>Criteria and weights (out of 100)</legend>
         ${p.criteria.map((c, i) => `<div class="crit"><input aria-label="Criterion ${i + 1}" data-draft="new-c${i}" value="${esc(draft(`new-c${i}`, c.name))}"><input aria-label="Weight ${i + 1}" type="number" min="0" max="100" data-draft="new-w${i}" value="${esc(draft(`new-w${i}`, String(c.weight)))}"></div>`).join("")}
       </fieldset>
@@ -403,7 +445,7 @@ function cuePanel(R: Round) {
   else if (me.kind === "organizer" || S.viewer === R.organizer) {
     if (!R.keysReadyAt) lines.push(`<p>Waiting for the panel to bind keys: ${R.panel.length - missing} of ${R.panel.length}.</p>`);
     else if (!R.lock) {
-      const want = R.panel.length * R.candidates.length, got = R.candidates.reduce((s, c) => s + c.scores.size, 0);
+      const want = R.panel.length * R.candidates.length - R.candidates.reduce((s, c) => s + c.recused.size, 0), got = R.candidates.reduce((s, c) => s + c.scores.size, 0);
       lines.push(`<p>${R.candidates.length} ${esc(w.applicants.toLowerCase())}, ${got} of ${want} scores in. Locking ends scoring for good; after it, ${esc(w.applicants.toLowerCase())} can unveil.</p>`);
       lines.push(`<div class="row">${btn("lock", "Lock the scores", R.candidates.length ? "" : "disabled")}<button class="btn ghost sm" data-act="copy-link">Copy invite link</button></div>`);
     } else lines.push(`<p>Locked at block ${R.lock.height}. ${R.candidates.filter((c) => c.unveil).length} of ${R.candidates.length} unveiled.</p>`);
@@ -438,21 +480,57 @@ function cuePanel(R: Round) {
   return `<section class="cue-panel" aria-label="Your part">${lines.join("")}${toast()}</section>`;
 }
 
+/** A rehearsal applicant's form starts filled in, with one deliberate giveaway for the leak check to catch. */
+function presetFor(R: Round) {
+  const m = castMember(S.viewer);
+  const p = m?.role === "candidate" ? APPLICANTS[R.mode]?.[m.preset!] : undefined;
+  return p ? { work: { ...p.work, ...(p.leaky ?? {}) }, who: p.who } : null;
+}
+const answersNow = (R: Round) => { const p = presetFor(R); return Object.fromEntries(R.questions.map((q) => [q.id, draft(`ap-q-${q.id}`, p?.work[q.id] ?? "")])); };
+const whoNow = (R: Round) => { const p = presetFor(R); return Object.fromEntries(WORDS[R.mode].whoFields.map(([k]) => [k, draft(`ap-h-${k}`, p?.who[k] ?? "")])); };
+const leaksNow = (R: Round) => findLeaks(Object.fromEntries(R.questions.filter((q) => q.kind === "text").map((q) => [q.id, answersNow(R)[q.id]])), whoNow(R));
+
+function leakPanel(R: Round, leaks: Leak[]) {
+  const a = answersNow(R);
+  const qn = (id: string) => R.questions.findIndex((q) => q.id === id) + 1;
+  if (!leaks.length) return `<p class="leak-ok">✓ Nothing in your answers points to who you are: no names, links, handles or contacts, and nothing from envelope 2.</p>`;
+  return `<p class="leak-head"><b>${leaks.length} possible giveaway${leaks.length > 1 ? "s" : ""}</b> in your answers. Reviewers shouldn't be able to tell who you are. This check runs only in your browser.</p>
+    <ul class="leak-list">${leaks.map((l, i) => {
+      const t = a[l.q] ?? "", from = Math.max(0, l.start - 28), to = Math.min(t.length, l.end + 28);
+      return `<li><span class="leak-q">Answer ${qn(l.q)}</span><span class="leak-ctx">${from ? "…" : ""}${esc(t.slice(from, l.start))}<mark>${esc(t.slice(l.start, l.end))}</mark>${esc(t.slice(l.end, to))}${to < t.length ? "…" : ""}</span><span class="leak-why">${esc(l.why)}</span><button type="button" class="btn ghost sm" data-act="redact" data-i="${i}">Remove it</button></li>`;
+    }).join("")}</ul>`;
+}
+
+/** Live updates while typing, without a re-render (which would steal focus). */
+function refreshApply() {
+  const R = S.round;
+  const box = document.getElementById("leaks");
+  if (!R || !box) return;
+  box.innerHTML = leakPanel(R, leaksNow(R));
+  const a = answersNow(R);
+  for (const q of R.questions) {
+    const wc = document.querySelector<HTMLElement>(`[data-wc="${q.id}"]`);
+    if (wc && q.limit) { const n = words(a[q.id] ?? ""); wc.textContent = `${n} / ${q.limit} words`; wc.classList.toggle("over", n > q.limit); }
+  }
+}
+
 function applyForm(R: Round) {
   const w = WORDS[R.mode];
-  const field = (k: string, label: string, multi = false) => multi
-    ? `<label>${esc(label)}<textarea rows="2" data-draft="ap-${k}">${esc(draft(`ap-${k}`))}</textarea></label>`
-    : `<label>${esc(label)}<input data-draft="ap-${k}" value="${esc(draft(`ap-${k}`))}"></label>`;
+  const a = answersNow(R), who = whoNow(R);
+  const qField = (q: Question, i: number) => q.kind === "choice"
+    ? `<fieldset class="choice"><legend><span class="qn">${i + 1}</span>${esc(q.prompt)}</legend><div class="opts">${(q.options ?? []).map((o) => `<label class="opt"><input type="radio" name="ap-q-${esc(q.id)}" data-draft="ap-q-${esc(q.id)}" value="${esc(o)}" ${a[q.id] === o ? "checked" : ""}><span>${esc(o)}</span></label>`).join("")}</div></fieldset>`
+    : `<label class="qa"><span><span class="qn">${i + 1}</span>${esc(q.prompt)}</span><textarea rows="4" data-draft="ap-q-${esc(q.id)}">${esc(a[q.id])}</textarea>${q.limit ? `<small class="wc ${words(a[q.id]) > q.limit ? "over" : ""}" data-wc="${esc(q.id)}">${words(a[q.id])} / ${q.limit} words</small>` : ""}</label>`;
   return `<div class="apply">
     <div class="env-form">
       <p class="env-k">Envelope 1 · ${esc(w.work)} <span>sealed to ${R.panel.length} panel key${R.panel.length > 1 ? "s" : ""}</span></p>
-      ${w.workFields.map(([k, l], i) => field(`w-${k}`, l, i > 0)).join("")}
+      ${R.questions.map(qField).join("")}
     </div>
     <div class="env-form who">
       <p class="env-k">Envelope 2 · ${esc(w.who)} <span>sealed to you until the lock</span></p>
-      ${w.whoFields.map(([k, l]) => field(`h-${k}`, l)).join("")}
+      ${w.whoFields.map(([k, l]) => `<label>${esc(l)}<input data-draft="ap-h-${k}" value="${esc(who[k])}"></label>`).join("")}
     </div>
-    <div class="row"><button class="btn ink" data-act="apply" ${S.busy ? "disabled" : ""}>Seal both and apply</button></div>
+    <div class="leaks" id="leaks" aria-live="polite">${leakPanel(R, leaksNow(R))}</div>
+    <div class="row"><button class="btn ink" data-act="apply" ${S.busy ? "disabled" : ""}>${S.leakAck ? "Seal anyway" : "Seal both and apply"}</button></div>
   </div>`;
 }
 
@@ -485,7 +563,7 @@ function dossier(R: Round, cIdx: number) {
   if (who) S.seen.add(revealKey);
 
   const workHtml = work
-    ? `<dl class="plain">${w.workFields.map(([k, l]) => `<dt>${esc(l)}</dt><dd>${esc(work[k])}</dd>`).join("")}</dl>`
+    ? `<dl class="plain answers">${R.questions.map((q, i) => `<dt><span class="qn">${i + 1}</span>${esc(q.prompt)}</dt><dd>${esc(work[q.id] || "—")}${q.limit && words(work[q.id] ?? "") > q.limit ? ` <small class="wc over">${words(work[q.id] ?? "")} / ${q.limit} words</small>` : ""}</dd>`).join("")}</dl>`
     : `<div class="sealed">${bars(c.doc.work, 3)}<p class="sealed-k">Sealed to ${wi.recipients} panel key${wi.recipients > 1 ? "s" : ""} · ${(wi.bytes / 1024).toFixed(1)} KB · ML-KEM-1024</p></div>`;
   const whoHtml = who
     ? `<dl class="plain ${fresh ? "peel" : ""}">${w.whoFields.map(([k, l]) => `<dt>${esc(l)}</dt><dd><span class="ink-line">${esc(who.who[k])}</span></dd>`).join("")}</dl>
@@ -494,24 +572,28 @@ function dossier(R: Round, cIdx: number) {
 
   const revs = R.panel;
   const scoreRows = revs.map((r, ri) => {
-    const s = c.scores.get(r);
+    const s = c.scores.get(r), rec = c.recused.get(r);
+    if (rec) return `<tr class="recused"><th scope="row">${esc(roleOf(R, r).label)}</th><td colspan="${R.criteria.length + 1}">Stepped aside: recognised the ${esc(w.applicant.toLowerCase())}</td><td>${rec.pq ? `<span class="pq" title="Hybrid ML-DSA-87 signature">ML-DSA</span>` : ""}${txLink(rec.hash, `#${rec.height}`)}</td></tr>`;
     return `<tr><th scope="row">${esc(roleOf(R, r).label)}</th>${R.criteria.map((_, i) => `<td>${s ? s.values[i] : "·"}</td>`).join("")}<td class="tot">${s ? weighted(R.criteria, s.values).toFixed(0) : "—"}</td><td>${s ? `${s.entry.pq ? `<span class="pq" title="Hybrid ML-DSA-87 signature">ML-DSA</span>` : ""}${txLink(s.entry.hash, `#${s.entry.height}`)}` : ""}</td></tr>`;
   }).join("");
 
-  const canScore = me.kind === "reviewer" && !R.lock && !!work && !!actorFor(S.viewer);
+  const canScore = me.kind === "reviewer" && !R.lock && !!work && !!actorFor(S.viewer) && !c.recused.has(S.viewer);
   const mine = c.scores.get(S.viewer);
+  const recuseBox = !canScore ? "" : S.confirmRecuse === c.n
+    ? `<div class="recuse confirm"><p>This goes on the record: you recognised ${esc(w.applicant.toLowerCase())} #${c.n}. ${mine ? "Your score for them will be withdrawn, and you" : "You"} won't be able to score them.</p><div class="row"><button class="btn ink sm" data-act="recuse-yes" data-n="${c.n}" ${S.busy ? "disabled" : ""}>Yes, step aside</button><button class="btn ghost sm" data-act="recuse-no">Cancel</button></div></div>`
+    : `<div class="recuse"><button class="link-btn" data-act="recuse" data-n="${c.n}">I think I know who this is</button></div>`;
   const scoreForm = canScore ? `<div class="score-form">
     ${R.criteria.map((cr, i) => {
       const k = `sc-${c.n}-${i}`, v = draft(k, String(mine?.values[i] ?? 7));
       return `<label class="slider"><span>${esc(cr.name)} <small>${cr.weight}%</small></span><input type="range" min="1" max="10" step="1" data-draft="${k}" value="${esc(v)}"><output>${esc(v)}</output></label>`;
     }).join("")}
     <button class="btn ink sm" data-act="score" data-n="${c.n}" ${S.busy ? "disabled" : ""}>${mine ? "Sign a new score" : "Sign and send score"}</button>
-  </div>` : "";
+  </div>${recuseBox}` : "";
 
   return `<article class="dossier ${who ? "revealed" : ""}" aria-label="${esc(w.applicant)} ${c.n}">
     <header class="d-head">
       <div><p class="d-n">${esc(w.applicant)} <b>#${c.n}</b></p><p class="d-meta">applied at ${txLink(c.entry.hash, `block ${c.entry.height}`)}${c.entry.pq ? ` · <span class="pq">ML-DSA</span>` : ""}</p></div>
-      ${R.lock && t.total != null ? `<div class="rank"><span>${ranked === 1 ? "1st" : ranked === 2 ? "2nd" : ranked === 3 ? "3rd" : `${ranked}th`}</span><b>${t.total.toFixed(1)}</b><small>of 100</small></div>` : t.count ? `<div class="rank pending"><b>${t.total!.toFixed(1)}</b><small>${t.count}/${revs.length} scores</small></div>` : ""}
+      ${R.lock && t.total != null ? `<div class="rank"><span>${ranked === 1 ? "1st" : ranked === 2 ? "2nd" : ranked === 3 ? "3rd" : `${ranked}th`}</span><b>${t.total.toFixed(1)}</b><small>of 100</small></div>` : t.count ? `<div class="rank pending"><b>${t.total!.toFixed(1)}</b><small>${t.count}/${revs.length - c.recused.size} scores</small></div>` : ""}
     </header>
     <section class="env"><p class="env-k">Envelope 1 · ${esc(w.work)}</p>${workHtml}</section>
     <section class="env who"><p class="env-k">Envelope 2 · ${esc(w.who)}</p>${whoHtml}</section>
@@ -529,6 +611,7 @@ function docket(R: Round) {
       case "apply": return `${who} sealed an application`;
       case "score": return `${who} scored #${esc(e.args[0])}`;
       case "lock": return `${who} locked the scores`;
+      case "recuse": return `${who} recognised #${esc(e.args[0])} and stepped aside`;
       case "unveil": return `${who} unveiled to the panel`;
       default: return `${who}: ${esc(e.kind)}`;
     }
@@ -590,16 +673,34 @@ function render() {
 // ---------- events ----------
 document.addEventListener("input", (ev) => {
   const t = ev.target as HTMLInputElement;
+  if (t.dataset.q && t.dataset.field && S.questions) {
+    const q = S.questions[Number(t.dataset.q)], f = t.dataset.field;
+    if (f === "prompt") q.prompt = t.value;
+    if (f === "limit") q.limit = Number(t.value) || 150;
+    if (f === "options") q.options = t.value.split(",");
+    return;
+  }
   const k = t.dataset.draft;
   if (!k) return;
   S.drafts[k] = t.value;
   if (t.type === "range") { const o = t.parentElement?.querySelector("output"); if (o) o.textContent = t.value; }
+  if (k.startsWith("ap-")) {
+    if (S.leakAck) { S.leakAck = false; const b = document.querySelector<HTMLElement>('[data-act="apply"]'); if (b) b.textContent = "Seal both and apply"; }
+    refreshApply();
+  }
 });
 document.addEventListener("keydown", (ev) => {
   if (ev.key === "Enter" && (ev.target as HTMLElement).id === "audit-id") { ev.preventDefault(); goAudit(); }
 });
 document.addEventListener("change", async (ev) => {
   const t = ev.target as HTMLInputElement;
+  if (t.dataset.field === "kind" && S.questions) {
+    const q = S.questions[Number(t.dataset.q)];
+    q.kind = t.value === "choice" ? "choice" : "text";
+    if (q.kind === "choice" && !q.options?.length) q.options = ["Yes", "No"];
+    if (q.kind === "text") q.limit ??= 150;
+    render(); return;
+  }
   if (t.dataset.act === "restore" && t.files?.[0]) {
     try { const acct = await restoreFile(t.files[0]); S.toast = { kind: "ok", text: `Restored the key for ${short(acct)}.` }; }
     catch (e) { S.toast = { kind: "bad", text: friendly(e) }; }
@@ -625,20 +726,25 @@ document.addEventListener("click", async (ev) => {
       render(); break;
     case "audit": goAudit(); break;
     case "rehearse": rehearse(el.dataset.mode === "tender" ? "tender" : "hiring"); break;
-    case "new-mode": S.drafts["new-mode"] = el.dataset.mode!; for (const k of Object.keys(S.drafts)) if (/^new-(title|brief|c\d|w\d)$/.test(k)) delete S.drafts[k]; render(); break;
+    case "new-mode": S.drafts["new-mode"] = el.dataset.mode!; S.questions = null; for (const k of Object.keys(S.drafts)) if (/^new-(title|brief|c\d|w\d)$/.test(k)) delete S.drafts[k]; render(); break;
     case "open-round": {
-      const mode = (draft("new-mode", "hiring") as Mode), p = ROUND[mode];
+      const mode = (draft("new-mode", "hiring") as Mode), p = TEMPLATE[mode];
       const panel = draft("new-panel", S.qorex).split(/[\s,]+/).filter(Boolean);
       const criteria = p.criteria.map((c, i) => ({ name: draft(`new-c${i}`, c.name).trim() || c.name, weight: Math.max(0, Math.min(100, Number(draft(`new-w${i}`, String(c.weight))) || 0)) }));
       if (!panel.length || panel.some((x) => !/^qor1[0-9a-z]{38,58}$/.test(x))) { S.toast = { kind: "bad", text: "Each panel line must be a qor1 address." }; render(); break; }
       if (criteria.reduce((s, c) => s + c.weight, 0) !== 100) { S.toast = { kind: "bad", text: "The weights must add up to 100." }; render(); break; }
+      const questions = questionsDraft(mode).map((q, i) => ({ ...q, id: `q${i + 1}`, prompt: q.prompt.trim(), options: q.kind === "choice" ? (q.options ?? []).map((o) => o.trim()).filter(Boolean) : undefined, limit: q.kind === "text" ? Math.max(10, Math.min(1000, Math.round(q.limit ?? 150))) : undefined }));
+      if (questions.some((q) => !q.prompt)) { S.toast = { kind: "bad", text: "Every question needs some text." }; render(); break; }
+      if (questions.some((q) => q.kind === "choice" && q.options!.length < 2)) { S.toast = { kind: "bad", text: "A pick-one question needs at least two choices." }; render(); break; }
       const close = new Date(draft("new-close", localInput(Date.now() + 3 * 86_400_000))).getTime();
       if (!Number.isFinite(close) || close < Date.now() + 5 * 60_000) { S.toast = { kind: "bad", text: "Set the closing time at least 5 minutes from now." }; render(); break; }
       let id = "";
-      await run("Opening the round in QoreX", async () => { const r = await openRound(qorexActor(S.qorex), { mode, title: draft("new-title", p.title).trim(), brief: draft("new-brief", p.brief).trim(), criteria, panel, closesAt: new Date(close).toISOString() }); id = r.id; return r; }, "Round opened");
+      await run("Opening the round in QoreX", async () => { const r = await openRound(qorexActor(S.qorex), { mode, title: draft("new-title", p.title).trim(), brief: draft("new-brief", p.brief).trim(), criteria, questions, panel, closesAt: new Date(close).toISOString() }); id = r.id; return r; }, "Round opened");
       if (id) { local.set(`bus:viewer:${id}`, S.qorex); location.hash = `#/r/${id}`; }
       break;
     }
+    case "q-add": S.questions?.push({ id: `q${Date.now()}`, prompt: "", kind: "text", limit: 100 }); render(); break;
+    case "q-remove": S.questions?.splice(Number(el.dataset.i), 1); render(); break;
     case "view": setViewer(el.dataset.addr ?? ""); break;
     case "play": playCue(); break;
     case "play-all": playAll(); break;
@@ -651,13 +757,28 @@ document.addEventListener("click", async (ev) => {
   switch (act) {
     case "publish-key": run("Binding your sealing key", () => publishKey(a, R), "Key bound and published"); break;
     case "apply": {
-      const w = WORDS[R.mode];
-      const work = Object.fromEntries(w.workFields.map(([k]) => [k, draft(`ap-w-${k}`).trim()]));
-      const who = Object.fromEntries(w.whoFields.map(([k]) => [k, draft(`ap-h-${k}`).trim()]));
-      if (!work.headline || !who.name) { S.toast = { kind: "bad", text: `Fill in at least the ${w.workFields[0][1].toLowerCase()} and the ${w.whoFields[0][1].toLowerCase()}.` }; render(); break; }
-      run("Sealing both envelopes", () => apply(a, R, work, who), "Sealed and applied");
+      const answers = answersNow(R), who = whoNow(R);
+      const bad = (text: string) => { S.toast = { kind: "bad", text }; render(); };
+      const missing = R.questions.findIndex((q) => !answers[q.id]?.trim());
+      if (missing >= 0) { bad(`Answer question ${missing + 1} first.`); break; }
+      const over = R.questions.findIndex((q) => q.limit && words(answers[q.id]) > q.limit);
+      if (over >= 0) { bad(`Answer ${over + 1} is over its ${R.questions[over].limit}-word limit.`); break; }
+      if (!who.name?.trim()) { bad(`Fill in ${WORDS[R.mode].whoFields[0][1].toLowerCase()} in envelope 2. Only you can read it until the lock.`); break; }
+      const leaks = leaksNow(R);
+      if (leaks.length && !S.leakAck) { S.leakAck = true; bad(`${leaks.length} possible giveaway${leaks.length > 1 ? "s" : ""} in your answers. Remove ${leaks.length > 1 ? "them" : "it"}, or press "Seal anyway".`); break; }
+      S.leakAck = false;
+      const trim = (o: Record<string, string>) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, v.trim()]));
+      run("Sealing both envelopes", () => apply(a, R, trim(answers), trim(who)), "Sealed and applied");
       break;
     }
+    case "redact": {
+      const l = leaksNow(R)[Number(el.dataset.i)];
+      if (l) { S.drafts[`ap-q-${l.q}`] = redact(answersNow(R)[l.q], l); S.leakAck = false; S.toast = null; render(); }
+      break;
+    }
+    case "recuse": S.confirmRecuse = Number(el.dataset.n); render(); break;
+    case "recuse-no": S.confirmRecuse = 0; render(); break;
+    case "recuse-yes": { const n = Number(el.dataset.n); S.confirmRecuse = 0; run(`Stepping aside for #${n}`, () => recuse(a, R, n), "Stepped aside, on the record"); break; }
     case "score": {
       const n = Number(el.dataset.n);
       const values = R.criteria.map((_, i) => Number(draft(`sc-${n}-${i}`, String(R.candidates.find((c) => c.n === n)?.scores.get(a.address)?.values[i] ?? 7))));

@@ -4,13 +4,14 @@ import { fetchKemKey } from "@qorechain/qoreseal/network";
 import { verifyMessageWithChain } from "@qorechain/qoresign/network";
 import { CHAIN_ID, REST } from "../../../lib/tx.mjs";
 import { sealKeys, sealKeysOrNew, type Actor } from "./actors";
+import type { Mode, Question } from "./presets";
 import { TAG, newRoundId, panelFingerprint, putDoc, shaHex, type Criterion, type Round } from "./round";
 
 const enc = (s: string) => new TextEncoder().encode(s);
 const dec = (b: Uint8Array) => new TextDecoder().decode(b);
 const purpose = (what: "work" | "who" | "unveil", id: string) => `bus/${what}/${id}`;
 
-export type RoundDraft = { title: string; mode: "hiring" | "tender"; brief: string; criteria: Criterion[]; panel: string[]; closesAt?: string };
+export type RoundDraft = { title: string; mode: Mode; brief: string; criteria: Criterion[]; questions: Question[]; panel: string[]; closesAt?: string };
 
 export async function openRound(a: Actor, draft: RoundDraft) {
   const id = newRoundId();
@@ -68,10 +69,13 @@ export async function apply(a: Actor, R: Round, work: Work, who: Who) {
 }
 
 export const score = (a: Actor, R: Round, n: number, values: number[]) => a.post(R.id, `${TAG} score ${R.id} ${n} ${values.join(",")}`);
+/** "I think I know who this is": on the record, and this reviewer's score for them stops counting. */
+export const recuse = (a: Actor, R: Round, n: number) => a.post(R.id, `${TAG} recuse ${R.id} ${n}`);
 
 export async function lock(a: Actor, R: Round) {
   const table = R.candidates.flatMap((c) => [...c.scores.entries()].map(([rev, s]) => ({ candidate: c.n, reviewer: rev, values: s.values, tx: s.entry.hash })));
-  const sha = await putDoc({ kind: "lock", round: R.id, scores: table });
+  const recused = R.candidates.flatMap((c) => [...c.recused.entries()].map(([rev, e]) => ({ candidate: c.n, reviewer: rev, tx: e.hash })));
+  const sha = await putDoc({ kind: "lock", round: R.id, scores: table, recused });
   return a.post(R.id, `${TAG} lock ${R.id} ${sha}`);
 }
 

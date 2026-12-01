@@ -18,11 +18,28 @@ await page.getByRole("button", { name: /Set the stage|Open a new round/ }).click
 await page.waitForURL(/#\/r\/[0-9a-f]{8}/, { timeout: 240000 }).catch(async (e) => { console.log(await page.locator(".setup").innerText()); throw e; });
 const id = page.url().split("/r/")[1]; lap(`round ${id} opened`);
 await page.waitForSelector(".playbar"); await shot("1-opened");
+// bind both reviewer keys, then look at the leak check on Applicant A's pre-filled form
+for (let i = 0; i < 2; i++) {
+  await page.getByRole("button", { name: "Play this cue" }).click();
+  await page.waitForFunction((n) => document.querySelectorAll(".entries li.e-key").length >= n, i + 1, { timeout: 90000 });
+}
+await page.locator(".playbar .next").filter({ hasText: /answers the questions/ }).waitFor({ timeout: 30000 });
+await page.getByRole("button", { name: /^.*(Applicant|Bidder) A$/ }).click();
+await page.waitForSelector("#leaks");
+const found = await page.locator(".leak-list li").count();
+console.log(`leak check found ${found}: ${(await page.locator(".leak-list mark").allInnerTexts()).join(" | ")}`);
+await shot("1b-leaks");
+await page.getByRole("button", { name: "Seal both and apply" }).click();
+console.log("first press:", await page.locator(".toast").innerText());
+while (await page.locator(".leak-list li").count()) await page.getByRole("button", { name: "Remove it" }).first().click();
+console.log("after removing:", await page.locator(".leak-ok").innerText());
+await shot("1c-clean");
 await page.getByRole("button", { name: "Play to the end" }).click();
 await page.locator(".playbar").filter({ hasText: "The round is complete" }).waitFor({ timeout: 400000 }).catch(async (e) => { console.log(await page.locator(".toast").allInnerTexts()); await shot("x-stuck"); throw e; });
 lap("round complete");
 await page.waitForSelector(".checks li.ok"); await page.waitForTimeout(4000);
 console.log("checks:\n " + (await page.locator(".proof .checks li").allInnerTexts()).join("\n "));
+console.log("recusals:", (await page.locator("tr.recused").allInnerTexts()).map((t) => t.replace(/\s+/g, " ")).join(" | ") || "none");
 await shot("2-reviewer-view");
 for (const label of ["Public", "Applicant A", "Organizer"]) {
   await page.getByRole("button", { name: new RegExp(`^${label}`) }).first().click(); await page.waitForTimeout(500);

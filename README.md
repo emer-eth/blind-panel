@@ -37,6 +37,16 @@ The page folds the round's transactions in block order and shows what they prove
 - Every identity opened after block *L*.
 - Each reviewer's binding verified on chain (and matching the KEM registry where present).
 
+### Guarding against recognition
+
+Sealing the name isn't enough if the work gives the person away: a link, a named employer, a project a reviewer has heard of. Three things push back:
+
+- **Templates.** The organizer sets the questions every applicant answers, with word limits and fixed choices. There are starter templates for hiring, tenders, grants and exams, and every question can be edited. Answers compare like for like and carry fewer personal fingerprints.
+- **The leak check.** Before sealing, the page checks the answers against the applicant's own identity envelope: their name, contact, school and employer. It also looks for links, emails, phone numbers, handles and profile sites, highlights what it finds and offers to remove each one. It runs entirely in the browser, before anything is sealed. Sealing with a flagged item needs a second press.
+- **"I think I know who this is."** A reviewer who recognises an applicant steps aside with a `recuse` transaction. Their score for that applicant is withdrawn, or refused if it comes later. The recusal is part of the public record and the lock document.
+
+Writing style alone can still identify someone. Fixing that would mean rewriting their words, and sending sealed text to a rewriting service would break the privacy promise, so recusal is the honest backstop.
+
 ### On chain
 
 A round is a mailbox address derived from its id (`bech32("qor", sha256("blind-until-scored/round/<id>")[0:20])`); nobody holds its key. Every step is a 1 uqor `MsgSend` to it with a memo:
@@ -46,6 +56,7 @@ bus1 open   <round> <sha256 of round document>
 bus1 key    <round> <sha256 of key binding>
 bus1 apply  <round> <sha256 of application>
 bus1 score  <round> <applicant #> <1–10 per criterion>
+bus1 recuse <round> <applicant #>
 bus1 lock   <round> <sha256 of the frozen score table>
 bus1 unveil <round> <applicant #> <sha256 of unveil envelope>
 ```
