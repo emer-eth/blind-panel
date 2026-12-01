@@ -4,7 +4,7 @@
 // kept in this browser, bound to the wallet with a hybrid ML-DSA-87 message signature, and, if QoreX allows
 // it, published in the chain's KEM key registry. Each cue below checks one of those, and the report at the
 // end says exactly what worked. Nothing secret leaves the page: only public keys, signatures and transactions.
-import "./style.css";
+import "./soundcheck.css";
 import { generateSealKeys, open, seal, sealKeysFromSeed, buildRegisterKemKeyMessage, toHex, fromHex, type SealKeyPair } from "@qorechain/qoreseal";
 import { fetchKemKey, sealToAddresses } from "@qorechain/qoreseal/network";
 import { fetchPqKeyStatus, verifyMessageWithChain } from "@qorechain/qoresign/network";

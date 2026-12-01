@@ -22,6 +22,8 @@
     "@qorechain/qoreseal": "^0.1.0",
     "@qorechain/qoresign": "^0.2.0",
     "@qorechain/sdk": "^0.14.0",
+    "@scure/base": "2.4.0",
+    "@vercel/blob": "0.27.3",
     "cosmjs-types": "^0.11.0"
   },
   "type": "module",

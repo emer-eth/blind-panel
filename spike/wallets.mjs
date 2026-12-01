@@ -4,7 +4,7 @@ import { generateMnemonic } from "@scure/bip39";
 import { wordlist } from "@scure/bip39/wordlists/english.js";
 import { addressFromPublicKey, deriveClassicalKey } from "@qorechain/qoresign";
 
-export const NAMES = ["dev", "reviewer-a", "reviewer-b"];
+export const NAMES = ["dev", "reviewer-a", "reviewer-b", "faucet"];
 export function wallet(name) {
   const file = `.keys/${name}.json`;
   if (!existsSync(file)) writeFileSync(file, JSON.stringify({ mnemonic: generateMnemonic(wordlist, 256) }), { mode: 0o600 });

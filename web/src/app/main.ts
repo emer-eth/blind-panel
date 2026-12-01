@@ -1,0 +1,637 @@
+import "./style.css";
+import {
+  backupFile, cast, castMember, castOrNew, connectQorex, friendly, local, prepareCastMember, qorexActor, rehearsalActor, restoreFile, sealKeys,
+  type Actor, type CastMember,
+} from "./actors";
+import { apply, checkKey, envelopeInfo, lock, openRound, publishKey, readWho, readWork, score, unveil, type KeyCheck } from "./flows";
+import { APPLICANTS, ROUND, WORDS, type Mode } from "./presets";
+import { fetchLedger, foldRound, orderChecks, totals, weighted, type Entry, type Round } from "./round";
+
+const EXPLORER = "https://explore.qore.network";
+
+// ---------- state ----------
+const S = {
+  route: { name: "home", id: "" },
+  qorex: "" as string,
+  round: null as Round | null,
+  roundErr: "",
+  ledgerSig: "",
+  viewer: "" as string,
+  busy: "",
+  toast: null as null | { kind: "ok" | "bad"; text: string },
+  drafts: {} as Record<string, string>,
+  keyChecks: new Map<string, KeyCheck>(),
+  seen: new Set<string>(),
+  autoplay: false,
+  setup: [] as { text: string; state: "wait" | "busy" | "done" | "fail"; note?: string }[],
+};
+
+const $ = (s: string) => document.querySelector(s) as HTMLElement | null;
+const esc = (s: unknown) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]!));
+const short = (a: string) => (a ? `${a.slice(0, 8)}…${a.slice(-5)}` : "");
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const txLink = (h: string, label = "tx") => `<a class="tx" href="${EXPLORER}/tx/${h}" target="_blank" rel="noreferrer">${label} ↗</a>`;
+const clock = (t: string) => new Date(t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+
+// ---------- who's who ----------
+function roleOf(R: Round | null, addr: string): { key: string; label: string; kind: "organizer" | "reviewer" | "candidate" | "visitor" } {
+  const m = castMember(addr);
+  if (!R) return { key: "visitor", label: m?.label ?? "Visitor", kind: "visitor" };
+  const w = WORDS[R.mode];
+  const ri = R.panel.indexOf(addr), c = R.candidates.find((x) => x.address === addr);
+  if (addr && addr === R.organizer && ri < 0) return { key: "org", label: m?.label ?? "Organizer", kind: "organizer" };
+  if (ri >= 0) return { key: `r${ri}`, label: m?.label ?? `Reviewer ${ri + 1}${addr === R.organizer ? " · organizer" : ""}`, kind: "reviewer" };
+  if (c) return { key: `c${c.n}`, label: m?.label ? `${m.label} · #${c.n}` : `${w.applicant} #${c.n}`, kind: "candidate" };
+  if (m?.role === "candidate") return { key: m.preset ?? "c", label: m.label, kind: "candidate" };
+  return { key: "visitor", label: addr ? short(addr) : "Visitor", kind: "visitor" };
+}
+const isRehearsal = (R: Round | null) => !!R?.organizer && !!castMember(R.organizer);
+
+function actorFor(addr: string): Actor | null {
+  const m = castMember(addr);
+  if (m) return rehearsalActor(m);
+  if (addr && addr === S.qorex) return qorexActor(addr);
+  return null;
+}
+
+// ---------- routing & loading ----------
+function parseRoute() {
+  const h = location.hash.replace(/^#\/?/, "");
+  const [name, id] = h.split("/");
+  S.route = name === "r" && id ? { name: "round", id } : name === "rehearse" ? { name: "rehearse", id: id ?? "hiring" } : name === "new" ? { name: "new", id: "" } : { name: "home", id: "" };
+  S.toast = null;
+  if (S.route.name === "round") {
+    if (S.round?.id !== S.route.id) { S.round = null; S.ledgerSig = ""; S.roundErr = ""; }
+    S.viewer = local.get(`bus:viewer:${S.route.id}`) ?? S.qorex ?? "";
+    load();
+  }
+  render();
+  window.scrollTo({ top: 0 });
+}
+
+let loading = false;
+async function load(force = false) {
+  if (S.route.name !== "round" || loading) return;
+  loading = true;
+  try {
+    const entries = await fetchLedger(S.route.id);
+    const sig = entries.map((e) => e.hash).join();
+    if (force || sig !== S.ledgerSig || !S.round) {
+      S.ledgerSig = sig;
+      S.round = await foldRound(S.route.id, entries);
+      S.roundErr = S.round.open ? "" : entries.length ? "This round's opening transaction isn't valid." : "No round with this id on testnet yet. If it was just opened, give it a few seconds.";
+      if (!S.viewer && isRehearsal(S.round)) S.viewer = cast().find((c) => c.role === "reviewer")?.address ?? "";
+      for (const p of S.round.panel) if (S.round.keys.has(p)) checkKey(S.round, p).then((k) => { S.keyChecks.set(`${S.round!.id}:${p}`, k); softRender(); });
+      softRender();
+    }
+  } catch (e) {
+    S.roundErr = friendly(e);
+    softRender();
+  } finally { loading = false; }
+}
+setInterval(() => { if (!document.hidden && !S.busy) load(); }, 5000);
+
+/** Re-render unless someone is typing; their draft is kept in S.drafts either way. */
+function softRender() {
+  const a = document.activeElement;
+  if (a && (a.tagName === "TEXTAREA" || (a.tagName === "INPUT" && (a as HTMLInputElement).type === "text"))) return;
+  render();
+}
+
+// ---------- actions ----------
+async function run(label: string, fn: () => Promise<any>, okText?: string) {
+  if (S.busy) return;
+  S.busy = label; S.toast = null; render();
+  try {
+    const r = await fn();
+    S.toast = { kind: "ok", text: `${okText ?? "Done"}${r?.height ? ` · block ${r.height}` : ""}` };
+    S.busy = "";
+    await load(true);
+  } catch (e) {
+    S.toast = { kind: "bad", text: friendly(e) };
+    S.busy = "";
+  }
+  render();
+}
+
+const draft = (k: string, fallback = "") => S.drafts[k] ?? fallback;
+
+function nextCue(R: Round) {
+  const c = cast();
+  if (!c.length || !isRehearsal(R)) return null;
+  const w = WORDS[R.mode];
+  const reviewers = c.filter((m) => m.role === "reviewer"), applicants = c.filter((m) => m.role === "candidate");
+  const org = c.find((m) => m.role === "organizer")!;
+  for (const r of reviewers) if (!R.keys.has(r.address)) return { who: r, text: `${r.label} binds a sealing key`, act: () => publishKey(rehearsalActor(r), R) };
+  if (!R.lock) {
+    for (const a of applicants) if (!R.candidates.some((x) => x.address === a.address)) {
+      const p = APPLICANTS[R.mode][a.preset!];
+      return { who: a, text: `${a.label} seals two envelopes and applies`, act: () => apply(rehearsalActor(a), R, p.work, p.who) };
+    }
+    for (const [ri, r] of reviewers.entries()) for (const cand of R.candidates) if (!cand.scores.has(r.address)) {
+      const a = applicants.find((x) => x.address === cand.address);
+      const values = a ? APPLICANTS[R.mode][a.preset!].scores[ri] : R.criteria.map(() => 7);
+      return { who: r, text: `${r.label} reads ${w.applicant.toLowerCase()} #${cand.n}'s work and signs a score`, act: () => score(rehearsalActor(r), R, cand.n, values) };
+    }
+    return { who: org, text: "The organizer locks the scores", act: () => lock(rehearsalActor(org), R) };
+  }
+  for (const cand of R.candidates) if (!cand.unveil) {
+    const a = applicants.find((x) => x.address === cand.address);
+    if (a) return { who: a, text: `${a.label} unveils to the panel`, act: () => unveil(rehearsalActor(a), R, cand.n) };
+  }
+  return null;
+}
+
+async function playCue() {
+  const R = S.round;
+  if (!R) return;
+  const cue = nextCue(R);
+  if (!cue) return;
+  setViewer(cue.who.address);
+  await run(cue.text, cue.act, cue.text);
+}
+async function playAll() {
+  S.autoplay = true; render();
+  while (S.autoplay && S.round && nextCue(S.round)) {
+    await playCue();
+    if (S.toast?.kind === "bad") break;
+    await sleep(900);
+  }
+  S.autoplay = false;
+  // finish seeing as a reviewer, who can now read everything
+  const r1 = cast().find((m) => m.role === "reviewer");
+  if (r1 && S.round?.lock) setViewer(r1.address);
+  render();
+}
+
+function setViewer(addr: string) {
+  if (addr !== S.viewer && !S.busy) S.toast = null;
+  S.viewer = addr;
+  if (S.route.id) local.set(`bus:viewer:${S.route.id}`, addr);
+  render();
+}
+
+async function rehearse(mode: Mode) {
+  if (S.busy) return;
+  const steps: typeof S.setup = S.setup = [
+    { text: "Making five test wallets in this browser", state: "wait" },
+    { text: "Funding them from the testnet faucet (0.3 QOR each)", state: "wait" },
+    { text: "Registering each wallet's ML-DSA-87 key on chain", state: "wait" },
+    { text: "Publishing the reviewers' ML-KEM-1024 keys in the chain's registry", state: "wait" },
+    { text: "The organizer opens the round", state: "wait" },
+  ];
+  const step = async (i: number, fn: () => Promise<string | void>) => {
+    steps[i].state = "busy"; render();
+    try { const note = await fn(); steps[i].state = "done"; if (note) steps[i].note = note; render(); }
+    catch (e) { steps[i].state = "fail"; steps[i].note = friendly(e); S.busy = ""; render(); throw e; }
+  };
+  S.busy = "Setting the stage";
+  try {
+    let c: CastMember[] = [];
+    await step(0, async () => { c = castOrNew(); return c.map((m) => `${m.label} ${short(m.address)}`).join(" · "); });
+    await step(1, async () => {
+      const r = await fetch("/api/fund", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ addresses: c.map((m) => m.address) }) });
+      const t = await r.text();
+      if (!r.ok) throw new Error(t);
+      const j = JSON.parse(t);
+      return j.txHash ? `funded ${j.funded.length} · <a class="tx" href="${EXPLORER}/tx/${j.txHash}" target="_blank" rel="noreferrer">tx ↗</a>` : "already funded";
+    });
+    await step(2, async () => { const n = (await Promise.all(c.map((m) => prepareCastMember({ ...m, role: m.role === "reviewer" ? "organizer" : m.role })))).flat().length; return n ? `${n} registered` : "already registered"; });
+    await step(3, async () => { const n = (await Promise.all(c.filter((m) => m.role === "reviewer").map(prepareCastMember))).flat().length; return n ? `${n} published` : "already published"; });
+    let id = "";
+    await step(4, async () => {
+      const org = c.find((m) => m.role === "organizer")!;
+      const r = await openRound(rehearsalActor(org), { ...ROUND[mode], panel: c.filter((m) => m.role === "reviewer").map((m) => m.address) });
+      id = r.id;
+      return `round ${id} at block ${r.height}`;
+    });
+    S.busy = "";
+    const first = c.find((m) => m.role === "reviewer")!;
+    local.set(`bus:viewer:${id}`, first.address);
+    location.hash = `#/r/${id}`;
+  } catch { S.busy = ""; render(); }
+}
+
+// ---------- views ----------
+const glyphCache = new Map<string, string>();
+function glyph(seed: string, cls = "glyph") {
+  const k = seed + cls;
+  if (glyphCache.has(k)) return glyphCache.get(k)!;
+  let h = 2166136261;
+  const bits: number[] = [];
+  for (let i = 0; i < 64; i++) { h ^= seed.charCodeAt(i % seed.length) + i; h = Math.imul(h, 16777619); bits.push((h >>> 7) & 1); }
+  let cells = "";
+  for (let y = 0; y < 8; y++) for (let x = 0; x < 4; x++) if (bits[y * 4 + x]) cells += `<rect x="${x}" y="${y}" width="1" height="1"/><rect x="${7 - x}" y="${y}" width="1" height="1"/>`;
+  const svg = `<svg class="${cls}" viewBox="0 0 8 8" aria-hidden="true">${cells}</svg>`;
+  glyphCache.set(k, svg);
+  return svg;
+}
+
+function header() {
+  return `<header class="top">
+    <a class="mark" href="#/" aria-label="Blind Until Scored, home"><span class="word">Blind</span><span class="redact" aria-hidden="true">Until</span><span class="sr">Until</span><span class="word">Scored</span></a>
+    <nav class="nav">
+      <a href="#/rehearse/hiring">Rehearse</a>
+      <a href="#/new">New round</a>
+      <a href="/soundcheck.html">Soundcheck</a>
+      ${S.qorex ? `<span class="who-pill" title="${esc(S.qorex)}"><i></i>${short(S.qorex)}</span>` : `<button class="btn ghost sm" data-act="qorex">Connect QoreX</button>`}
+    </nav>
+  </header>`;
+}
+
+function home() {
+  return `<main class="home">
+    <section class="hero">
+      <div class="hero-copy">
+        <p class="eyebrow">Post-quantum blind review · QoreChain testnet</p>
+        <h1>Judge the work.<br><em>Then</em> meet the person.</h1>
+        <p class="lede">Every application is sealed in two envelopes with ML-KEM-1024. The panel can open the work. Names, schools and past employers stay sealed until every score is locked on chain, and the block order proves it.</p>
+        <div class="cta">
+          <a class="btn ink" href="#/rehearse/hiring">Rehearse a hiring round</a>
+          <a class="btn ghost" href="#/rehearse/tender">Rehearse a two-envelope tender</a>
+        </div>
+        <p class="fine">Rehearsals use five test wallets made in your browser and funded by a testnet faucet. No wallet needed. With QoreX on testnet you can <a href="#/new">run a real round</a>.</p>
+      </div>
+      <div class="specimen" aria-hidden="true">
+        <div class="sheet">
+          <p class="sheet-k">Applicant #2 · sample</p>
+          <div class="sheet-sec"><b>The work</b><p>Go, Postgres, Kafka. Built idempotent payment APIs. Take-home 20/20 with a note on trade-offs.</p></div>
+          <div class="sheet-sec who"><b>Who they are</b>
+            <p><span class="ink-line">Ada Mensah</span></p><p><span class="ink-line">Self-taught · 12-person fintech</span></p><p><span class="ink-line">ada@example.com</span></p>
+          </div>
+          <div class="stamp">Scores locked<br><small>block 11 081 204</small></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="audit">
+      <label for="audit-id">Audit any round</label>
+      <div class="audit-row"><input id="audit-id" data-draft="audit" placeholder="round id, e.g. 9f2c41ab" value="${esc(draft("audit"))}" autocomplete="off" spellcheck="false"><button class="btn ghost" data-act="audit">Open</button></div>
+      <p class="fine">Anyone can read a round's ledger and check its order. Only the panel can read the work.</p>
+    </section>
+
+    <section class="how">
+      <h2>How the order is proven</h2>
+      <ol class="steps">
+        <li><b>The panel binds keys.</b> Each reviewer makes an ML-KEM-1024 key in their browser and signs it to their account with ML-DSA-87. The chain checks the signature.</li>
+        <li><b>Applicants seal two envelopes.</b> The work, to every panel key. Who they are, to themselves only, with a SHA-256 commitment so it can't be swapped later.</li>
+        <li><b>Reviewers score the work.</b> Each score is a transaction signed with ML-DSA-87 (hybrid), to the round's mailbox address.</li>
+        <li><b>Lock, then unveil.</b> The organizer locks. Only after that block does each applicant re-seal their identity to the panel, which checks it against the commitment.</li>
+      </ol>
+    </section>
+
+    <section class="uses">
+      <h2>Where order matters</h2>
+      <div class="use-grid">
+        <div><b>Hiring</b><p>Screen on skills, not school or surname.</p></div>
+        <div><b>Two-envelope tenders</b><p>Score the technical bid before the price and the company are known.</p></div>
+        <div><b>Grants and auditions</b><p>The proposal, or the performance, first. The name after.</p></div>
+        <div><b>Exam marking</b><p>Scripts marked anonymously, with proof the marks came first.</p></div>
+      </div>
+    </section>
+  </main>`;
+}
+
+function rehearsePage(mode: Mode) {
+  const w = WORDS[mode];
+  const icon = (s: string) => (s === "done" ? "✓" : s === "busy" ? "◌" : s === "fail" ? "✕" : "·");
+  return `<main class="narrow">
+    <p class="eyebrow">Rehearsal · ${esc(w.round)}</p>
+    <h1 class="h-page">${esc(ROUND[mode].title)}</h1>
+    <p class="lede">A full round on the real testnet with five test wallets: an organizer, two reviewers and two ${esc(w.applicants.toLowerCase())}. You can play each part yourself or let it run.</p>
+    <div class="switch-mode"><a class="${mode === "hiring" ? "on" : ""}" href="#/rehearse/hiring">Hiring</a><a class="${mode === "tender" ? "on" : ""}" href="#/rehearse/tender">Tender</a></div>
+    ${S.setup.length ? `<ol class="setup">${S.setup.map((s) => `<li class="${s.state}"><span class="ic">${icon(s.state)}</span><div><p>${esc(s.text)}</p>${s.note ? `<p class="fine">${s.state === "fail" ? esc(s.note) : s.note}</p>` : ""}</div></li>`).join("")}</ol>` : ""}
+    <div class="row"><button class="btn ink" data-act="rehearse" data-mode="${mode}" ${S.busy ? "disabled" : ""}>${S.busy ? "Setting the stage…" : cast().length ? "Open a new round with the same cast" : "Set the stage"}</button></div>
+    <p class="fine">The wallets live in this browser's storage and hold test QOR only. Applicants' names are samples.</p>
+  </main>`;
+}
+
+function newPage() {
+  const mode = (draft("new-mode", "hiring") as Mode);
+  const p = ROUND[mode];
+  return `<main class="narrow">
+    <p class="eyebrow">New round · QoreX on testnet</p>
+    <h1 class="h-page">Open a round</h1>
+    ${!S.qorex ? `<p class="lede">Connect QoreX first. On the phone, open this page in the QoreX app's browser with testnet selected.</p><div class="row"><button class="btn ink" data-act="qorex">Connect QoreX</button></div>` : `
+    <form class="form" data-form="new">
+      <div class="switch-mode"><button type="button" class="${mode === "hiring" ? "on" : ""}" data-act="new-mode" data-mode="hiring">Hiring</button><button type="button" class="${mode === "tender" ? "on" : ""}" data-act="new-mode" data-mode="tender">Tender</button></div>
+      <label>Title<input data-draft="new-title" value="${esc(draft("new-title", p.title))}"></label>
+      <label>Brief<textarea rows="3" data-draft="new-brief">${esc(draft("new-brief", p.brief))}</textarea></label>
+      <fieldset><legend>Criteria and weights (out of 100)</legend>
+        ${p.criteria.map((c, i) => `<div class="crit"><input aria-label="Criterion ${i + 1}" data-draft="new-c${i}" value="${esc(draft(`new-c${i}`, c.name))}"><input aria-label="Weight ${i + 1}" type="number" min="0" max="100" data-draft="new-w${i}" value="${esc(draft(`new-w${i}`, String(c.weight)))}"></div>`).join("")}
+      </fieldset>
+      <label>Panel: one qor1 address per line<textarea rows="3" data-draft="new-panel" spellcheck="false" placeholder="qor1…">${esc(draft("new-panel", S.qorex))}</textarea></label>
+      <p class="fine">You can sit on the panel yourself. Panel members can't apply.</p>
+      <div class="row"><button class="btn ink" data-act="open-round" ${S.busy ? "disabled" : ""}>Open the round</button></div>
+    </form>`}
+    ${toast()}
+  </main>`;
+}
+
+function toast() {
+  if (S.busy) return `<p class="toast busy" role="status"><span class="spin"></span>${esc(S.busy)}…</p>`;
+  if (S.toast) return `<p class="toast ${S.toast.kind}" role="status">${esc(S.toast.text)}</p>`;
+  return "";
+}
+
+function stages(R: Round) {
+  const w = WORDS[R.mode];
+  const st = [
+    { k: "open", label: "Opened", h: R.open?.height },
+    { k: "panel", label: `${w.panel} keys`, h: R.keysReadyAt },
+    { k: "apps", label: w.applicants, h: R.candidates[0]?.entry.height },
+    { k: "lock", label: "Scores locked", h: R.lock?.height },
+    { k: "unveil", label: "Unveiled", h: R.stage === "unveiled" ? Math.max(...R.candidates.map((c) => c.unveil!.entry.height)) : undefined },
+  ];
+  return `<ol class="stages" aria-label="Round stages">${st.map((s) => `<li class="${s.h ? "done" : ""} ${s.k === "lock" ? "lock" : ""}"><span>${esc(s.label)}</span><small>${s.h ? `block ${s.h}` : "—"}</small></li>`).join("")}</ol>`;
+}
+
+function viewerBar(R: Round) {
+  const me = roleOf(R, S.viewer);
+  if (isRehearsal(R)) {
+    const c = cast();
+    return `<div class="viewer">
+      <p class="viewer-k">Seeing the round as</p>
+      <div class="chips" role="group" aria-label="Seeing the round as">
+        ${c.map((m) => `<button class="chip ${m.address === S.viewer ? "on" : ""} r-${m.role}" data-act="view" data-addr="${m.address}" aria-pressed="${m.address === S.viewer}">${glyph(m.address, "mini")}${esc(roleOf(R, m.address).label)}</button>`).join("")}
+        <button class="chip ${!S.viewer ? "on" : ""}" data-act="view" data-addr="" aria-pressed="${!S.viewer}">Public</button>
+      </div>
+    </div>`;
+  }
+  return `<div class="viewer"><p class="viewer-k">Seeing the round as</p><p class="viewer-me">${S.viewer ? `${glyph(S.viewer, "mini")}<b>${esc(me.label)}</b> <span class="mono">${short(S.viewer)}</span>` : "<b>Public</b>"} ${!S.qorex ? `<button class="btn ghost sm" data-act="qorex">Connect QoreX</button>` : ""}</p></div>`;
+}
+
+function cuePanel(R: Round) {
+  const w = WORDS[R.mode];
+  const me = roleOf(R, S.viewer);
+  const a = actorFor(S.viewer);
+  const lines: string[] = [];
+  const btn = (act: string, label: string, extra = "") => `<button class="btn ink" data-act="${act}" ${extra} ${S.busy || !a ? "disabled" : ""}>${label}</button>`;
+  const missing = R.panel.filter((p) => !R.keys.has(p)).length;
+  if (!S.viewer) lines.push(`<p>Everyone can see this ledger and check its order. The envelopes stay sealed: only the panel can read the work, and only after the lock do they learn who did it.</p>`);
+  else if (me.kind === "organizer" || S.viewer === R.organizer) {
+    if (!R.keysReadyAt) lines.push(`<p>Waiting for the panel to bind keys: ${R.panel.length - missing} of ${R.panel.length}.</p>`);
+    else if (!R.lock) {
+      const want = R.panel.length * R.candidates.length, got = R.candidates.reduce((s, c) => s + c.scores.size, 0);
+      lines.push(`<p>${R.candidates.length} ${esc(w.applicants.toLowerCase())}, ${got} of ${want} scores in. Locking ends scoring for good; after it, ${esc(w.applicants.toLowerCase())} can unveil.</p>`);
+      lines.push(`<div class="row">${btn("lock", "Lock the scores", R.candidates.length ? "" : "disabled")}<button class="btn ghost sm" data-act="copy-link">Copy invite link</button></div>`);
+    } else lines.push(`<p>Locked at block ${R.lock.height}. ${R.candidates.filter((c) => c.unveil).length} of ${R.candidates.length} unveiled.</p>`);
+  }
+  if (S.viewer && me.kind === "reviewer") {
+    const k = R.keys.get(S.viewer), here = !!sealKeys(S.viewer);
+    if (!k) {
+      lines.push(`<p><b>Bind your sealing key.</b> A new ML-KEM-1024 key is made in this browser and signed to your account with ML-DSA-87. ${esc(w.applicants)} seal their work to it.</p><div class="row">${btn("publish-key", here ? "Sign and publish my key" : "Make, sign and publish my key")}</div>`);
+    } else if (!here) {
+      lines.push(`<p class="warn-text">Your bound key isn't in this browser. Restore your sealing-key backup to read the work.</p><label class="btn ghost sm file">Restore backup<input type="file" accept="application/json" data-act="restore" hidden></label>`);
+    } else {
+      lines.push(`<p>Your key is bound${R.keysReadyAt ? "" : `; waiting for ${missing} more`}. ${R.lock ? "Scoring is closed." : R.candidates.length ? "Score each application below." : `No ${esc(w.applicants.toLowerCase())} yet.`}</p><div class="row"><button class="btn ghost sm" data-act="backup">Download key backup</button></div>`);
+    }
+  }
+  if (S.viewer && me.kind === "candidate") {
+    const c = R.candidates.find((x) => x.address === S.viewer);
+    if (!c) {
+      if (!R.keysReadyAt) lines.push(`<p>Applications open once the panel has bound its keys (${R.panel.length - missing} of ${R.panel.length}).</p>`);
+      else if (R.lock) lines.push(`<p>This round is locked. Applications are closed.</p>`);
+      else lines.push(applyForm(R));
+    } else if (!R.lock) lines.push(`<p><b>Sealed.</b> The panel can read your work. Who you are stays sealed to you until the organizer locks the scores.</p><div class="row"><button class="btn ghost sm" data-act="backup">Download key backup</button></div>`);
+    else if (!c.unveil) lines.push(`<p><b>Scores are locked at block ${R.lock.height}.</b> You can now unveil who you are to the panel.</p><div class="row">${btn("unveil", "Unveil to the panel", `data-n="${c.n}"`)}</div>`);
+    else lines.push(`<p>Unveiled at block ${c.unveil.entry.height}, after the lock at ${R.lock.height}.</p>`);
+  }
+  if (S.viewer && me.kind === "visitor" && !isRehearsal(R)) {
+    if (R.keysReadyAt && !R.lock) lines.push(applyForm(R));
+    else lines.push(`<p>You're not in this round.</p>`);
+  }
+  if (S.viewer && !a && me.kind !== "visitor") lines.push(`<p class="fine">Connect QoreX as this account to act.</p>`);
+  return `<section class="cue-panel" aria-label="Your part">${lines.join("")}${toast()}</section>`;
+}
+
+function applyForm(R: Round) {
+  const w = WORDS[R.mode];
+  const field = (k: string, label: string, multi = false) => multi
+    ? `<label>${esc(label)}<textarea rows="2" data-draft="ap-${k}">${esc(draft(`ap-${k}`))}</textarea></label>`
+    : `<label>${esc(label)}<input data-draft="ap-${k}" value="${esc(draft(`ap-${k}`))}"></label>`;
+  return `<div class="apply">
+    <div class="env-form">
+      <p class="env-k">Envelope 1 · ${esc(w.work)} <span>sealed to ${R.panel.length} panel key${R.panel.length > 1 ? "s" : ""}</span></p>
+      ${w.workFields.map(([k, l], i) => field(`w-${k}`, l, i > 0)).join("")}
+    </div>
+    <div class="env-form who">
+      <p class="env-k">Envelope 2 · ${esc(w.who)} <span>sealed to you until the lock</span></p>
+      ${w.whoFields.map(([k, l]) => field(`h-${k}`, l)).join("")}
+    </div>
+    <div class="row"><button class="btn ink" data-act="apply" ${S.busy ? "disabled" : ""}>Seal both and apply</button></div>
+  </div>`;
+}
+
+function rehearsalBar(R: Round) {
+  if (!isRehearsal(R)) return "";
+  const cue = nextCue(R);
+  return `<div class="playbar">
+    <div><p class="eyebrow">Rehearsal · real testnet transactions</p><p class="next">${cue ? `Next: <b>${esc(cue.text)}</b>` : "The round is complete. Switch roles to see what each one can read."}</p></div>
+    <div class="row">${cue ? `<button class="btn ink sm" data-act="play" ${S.busy ? "disabled" : ""}>Play this cue</button><button class="btn ghost sm" data-act="play-all" ${S.busy || S.autoplay ? "disabled" : ""}>Play to the end</button>` : `<a class="btn ghost sm" href="#/rehearse/${R.mode}">New rehearsal</a>`}</div>
+  </div>`;
+}
+
+function bars(seed: string, n: number) {
+  let h = 0;
+  for (const ch of seed) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  return Array.from({ length: n }, (_, i) => `<span class="bar" style="width:${45 + ((h >>> (i * 5)) % 50)}%"></span>`).join("");
+}
+
+function dossier(R: Round, cIdx: number) {
+  const w = WORDS[R.mode];
+  const c = R.candidates[cIdx];
+  const me = roleOf(R, S.viewer);
+  const work = readWork(R, c.n, S.viewer);
+  const who = readWho(R, c.n, S.viewer);
+  const wi = envelopeInfo(c.doc.work), hi = envelopeInfo(c.doc.who);
+  const t = totals(R).find((x) => x.n === c.n)!;
+  const ranked = R.lock ? [...totals(R)].sort((a, b) => (b.total ?? 0) - (a.total ?? 0)).findIndex((x) => x.n === c.n) + 1 : 0;
+  const revealKey = `${R.id}:${c.n}:${S.viewer}`;
+  const fresh = who && who.via === "unveil" && !S.seen.has(revealKey);
+  if (who) S.seen.add(revealKey);
+
+  const workHtml = work
+    ? `<dl class="plain">${w.workFields.map(([k, l]) => `<dt>${esc(l)}</dt><dd>${esc(work[k])}</dd>`).join("")}</dl>`
+    : `<div class="sealed">${bars(c.doc.work, 3)}<p class="sealed-k">Sealed to ${wi.recipients} panel key${wi.recipients > 1 ? "s" : ""} · ${(wi.bytes / 1024).toFixed(1)} KB · ML-KEM-1024</p></div>`;
+  const whoHtml = who
+    ? `<dl class="plain ${fresh ? "peel" : ""}">${w.whoFields.map(([k, l]) => `<dt>${esc(l)}</dt><dd><span class="ink-line">${esc(who.who[k])}</span></dd>`).join("")}</dl>
+       <p class="check ${who.matches ? "ok" : "bad"}">${who.matches ? "✓ Matches the commitment sealed at application" : "✕ Doesn't match the commitment"}${who.via === "unveil" ? ` · opened at block ${c.unveil!.entry.height}, after the lock at ${R.lock!.height}` : " · only you can read this until the lock"}</p>`
+    : `<div class="sealed who">${bars(c.doc.commit, 3)}<p class="sealed-k">${c.unveil ? `Unveiled to the panel at block ${c.unveil.entry.height}` : `Sealed to the ${w.applicant.toLowerCase()} · ${(hi.bytes / 1024).toFixed(1)} KB · opens after the lock`}</p></div>`;
+
+  const revs = R.panel;
+  const scoreRows = revs.map((r, ri) => {
+    const s = c.scores.get(r);
+    return `<tr><th scope="row">${esc(castMember(r)?.label ?? `Reviewer ${ri + 1}`)}</th>${R.criteria.map((_, i) => `<td>${s ? s.values[i] : "·"}</td>`).join("")}<td class="tot">${s ? weighted(R.criteria, s.values).toFixed(0) : "—"}</td><td>${s ? `${s.entry.pq ? `<span class="pq" title="Hybrid ML-DSA-87 signature">ML-DSA</span>` : ""}${txLink(s.entry.hash, `#${s.entry.height}`)}` : ""}</td></tr>`;
+  }).join("");
+
+  const canScore = me.kind === "reviewer" && !R.lock && !!work && !!actorFor(S.viewer);
+  const mine = c.scores.get(S.viewer);
+  const scoreForm = canScore ? `<div class="score-form">
+    ${R.criteria.map((cr, i) => {
+      const k = `sc-${c.n}-${i}`, v = draft(k, String(mine?.values[i] ?? 7));
+      return `<label class="slider"><span>${esc(cr.name)} <small>${cr.weight}%</small></span><input type="range" min="1" max="10" step="1" data-draft="${k}" value="${esc(v)}"><output>${esc(v)}</output></label>`;
+    }).join("")}
+    <button class="btn ink sm" data-act="score" data-n="${c.n}" ${S.busy ? "disabled" : ""}>${mine ? "Sign a new score" : "Sign and send score"}</button>
+  </div>` : "";
+
+  return `<article class="dossier ${who ? "revealed" : ""}" aria-label="${esc(w.applicant)} ${c.n}">
+    <header class="d-head">
+      <div><p class="d-n">${esc(w.applicant)} <b>#${c.n}</b></p><p class="d-meta">applied at ${txLink(c.entry.hash, `block ${c.entry.height}`)}${c.entry.pq ? ` · <span class="pq">ML-DSA</span>` : ""}</p></div>
+      ${R.lock && t.total != null ? `<div class="rank"><span>${ranked === 1 ? "1st" : ranked === 2 ? "2nd" : ranked === 3 ? "3rd" : `${ranked}th`}</span><b>${t.total.toFixed(1)}</b><small>of 100</small></div>` : t.count ? `<div class="rank pending"><b>${t.total!.toFixed(1)}</b><small>${t.count}/${revs.length} scores</small></div>` : ""}
+    </header>
+    <section class="env"><p class="env-k">Envelope 1 · ${esc(w.work)}</p>${workHtml}</section>
+    <section class="env who"><p class="env-k">Envelope 2 · ${esc(w.who)}</p>${whoHtml}</section>
+    <section class="scores"><table><thead><tr><th></th>${R.criteria.map((cr) => `<th scope="col" title="${esc(cr.name)}">${esc(cr.name.split(" ")[0])}</th>`).join("")}<th>/100</th><th></th></tr></thead><tbody>${scoreRows}</tbody></table>${scoreForm}</section>
+  </article>`;
+}
+
+function docket(R: Round) {
+  const w = WORDS[R.mode];
+  const what = (e: Entry) => {
+    const who = esc(roleOf(R, e.sender).label);
+    switch (e.kind) {
+      case "open": return `${who} opened the round`;
+      case "key": return `${who} bound a sealing key`;
+      case "apply": return `${who} sealed an application`;
+      case "score": return `${who} scored #${esc(e.args[0])}`;
+      case "lock": return `${who} locked the scores`;
+      case "unveil": return `${who} unveiled to the panel`;
+      default: return `${who}: ${esc(e.kind)}`;
+    }
+  };
+  const checks = orderChecks(R);
+  const keyRows = R.panel.map((p, i) => {
+    const k = S.keyChecks.get(`${R.id}:${p}`);
+    const label = esc(castMember(p)?.label ?? `Reviewer ${i + 1}`);
+    if (!R.keys.has(p)) return `<li class="wait">○ ${label}: no key yet</li>`;
+    if (!k) return `<li class="wait">◌ ${label}: checking the ML-DSA binding…</li>`;
+    return `<li class="${k.ok ? "ok" : "bad"}">${k.ok ? "✓" : "✕"} ${label}: ${k.ok ? `binding verified on chain${k.type ? ` (${esc(k.type)})` : ""}${k.registry ? " · same key in the chain's KEM registry" : ""}` : esc(k.why)}</li>`;
+  }).join("");
+  return `<aside class="docket" aria-label="Ledger">
+    <div class="proof">
+      <p class="eyebrow">What the chain proves</p>
+      <ul class="checks">${checks.map((c) => `<li class="${c.ok ? "ok" : c.wait ? "wait" : "bad"}">${c.ok ? "✓" : c.wait ? "○" : "✕"} ${esc(c.text)}</li>`).join("")}${keyRows}</ul>
+    </div>
+    <p class="eyebrow">Ledger · ${R.entries.length} transaction${R.entries.length === 1 ? "" : "s"} to <span class="mono" title="${R.mailbox}">${short(R.mailbox)}</span></p>
+    <ol class="entries">${[...R.entries].reverse().map((e) => `<li class="e-${e.kind} ${e.ok ? "" : "ignored"}">
+      <span class="e-k">${esc(e.kind)}</span>
+      <div class="e-body"><p>${what(e)}</p><p class="e-meta">block ${e.height} · ${clock(e.time)} ${e.pq ? `<span class="pq">ML-DSA</span>` : ""} ${txLink(e.hash)}</p>${!e.ok ? `<p class="e-why">Ignored: ${esc(e.why)}</p>` : e.note ? `<p class="e-why soft">${esc(e.note)}</p>` : ""}</div>
+    </li>`).join("")}</ol>
+    <p class="fine">${esc(w.round)} ${R.id} · every step is a 1 uqor send to the mailbox with a memo; documents are stored by SHA-256 and re-checked on read.</p>
+  </aside>`;
+}
+
+function roundPage() {
+  const R = S.round;
+  if (!R) return `<main class="narrow"><p class="eyebrow">Round ${esc(S.route.id)}</p>${S.roundErr ? `<p class="lede">${esc(S.roundErr)}</p>` : `<p class="lede"><span class="spin"></span> Reading the ledger…</p>`}</main>`;
+  if (!R.open) return `<main class="narrow"><p class="eyebrow">Round ${esc(R.id)}</p><p class="lede">${esc(S.roundErr)}</p></main>`;
+  const w = WORDS[R.mode];
+  return `<main class="round">
+    <section class="round-head">
+      <p class="eyebrow">${esc(w.round)} · ${esc(R.id)} · opened at ${txLink(R.open.hash, `block ${R.open.height}`)}</p>
+      <h1 class="h-page">${esc(R.doc.title)}</h1>
+      <p class="lede">${esc(R.doc.brief)}</p>
+      <div class="crit-chips">${R.criteria.map((c) => `<span>${esc(c.name)} <b>${c.weight}</b></span>`).join("")}</div>
+    </section>
+    ${stages(R)}
+    ${rehearsalBar(R)}
+    <div class="layout">
+      <div class="col">
+        ${viewerBar(R)}
+        ${cuePanel(R)}
+        ${R.candidates.length ? `<div class="dossiers">${R.candidates.map((_, i) => dossier(R, i)).join("")}</div>` : `<p class="empty">No ${esc(w.applicants.toLowerCase())} yet.</p>`}
+      </div>
+      ${docket(R)}
+    </div>
+  </main>`;
+}
+
+function render() {
+  const app = $("#app")!;
+  const body = S.route.name === "round" ? roundPage() : S.route.name === "rehearse" ? rehearsePage(S.route.id === "tender" ? "tender" : "hiring") : S.route.name === "new" ? newPage() : home();
+  app.innerHTML = `${header()}${body}<footer class="foot">Testnet only (qorechain-diana) · ML-KEM-1024 via QoreSeal · ML-DSA-87 via QoreSign · <a href="https://github.com/emer-eth/blind-until-scored" target="_blank" rel="noreferrer">source</a></footer>`;
+}
+
+// ---------- events ----------
+document.addEventListener("input", (ev) => {
+  const t = ev.target as HTMLInputElement;
+  const k = t.dataset.draft;
+  if (!k) return;
+  S.drafts[k] = t.value;
+  if (t.type === "range") { const o = t.parentElement?.querySelector("output"); if (o) o.textContent = t.value; }
+});
+document.addEventListener("keydown", (ev) => {
+  if (ev.key === "Enter" && (ev.target as HTMLElement).id === "audit-id") { ev.preventDefault(); goAudit(); }
+});
+document.addEventListener("change", async (ev) => {
+  const t = ev.target as HTMLInputElement;
+  if (t.dataset.act === "restore" && t.files?.[0]) {
+    try { const acct = await restoreFile(t.files[0]); S.toast = { kind: "ok", text: `Restored the key for ${short(acct)}.` }; }
+    catch (e) { S.toast = { kind: "bad", text: friendly(e) }; }
+    render();
+  }
+});
+function goAudit() {
+  const id = (S.drafts.audit ?? "").trim().toLowerCase().replace(/^.*#\/r\//, "");
+  if (/^[0-9a-f]{8}$/.test(id)) location.hash = `#/r/${id}`;
+  else { S.toast = { kind: "bad", text: "A round id is 8 characters, 0–9 and a–f." }; render(); }
+}
+
+document.addEventListener("click", async (ev) => {
+  const el = (ev.target as HTMLElement).closest<HTMLElement>("[data-act]");
+  if (!el || el.tagName === "INPUT") return;
+  const act = el.dataset.act!;
+  const R = S.round;
+  if (el.tagName === "BUTTON") ev.preventDefault();
+  switch (act) {
+    case "qorex":
+      try { S.qorex = await connectQorex(); if (S.route.name === "round") setViewer(S.qorex); }
+      catch (e) { S.toast = { kind: "bad", text: friendly(e) }; }
+      render(); break;
+    case "audit": goAudit(); break;
+    case "rehearse": rehearse(el.dataset.mode === "tender" ? "tender" : "hiring"); break;
+    case "new-mode": S.drafts["new-mode"] = el.dataset.mode!; for (const k of Object.keys(S.drafts)) if (/^new-(title|brief|c\d|w\d)$/.test(k)) delete S.drafts[k]; render(); break;
+    case "open-round": {
+      const mode = (draft("new-mode", "hiring") as Mode), p = ROUND[mode];
+      const panel = draft("new-panel", S.qorex).split(/[\s,]+/).filter(Boolean);
+      const criteria = p.criteria.map((c, i) => ({ name: draft(`new-c${i}`, c.name).trim() || c.name, weight: Math.max(0, Math.min(100, Number(draft(`new-w${i}`, String(c.weight))) || 0)) }));
+      if (!panel.length || panel.some((x) => !/^qor1[0-9a-z]{38,58}$/.test(x))) { S.toast = { kind: "bad", text: "Each panel line must be a qor1 address." }; render(); break; }
+      if (criteria.reduce((s, c) => s + c.weight, 0) !== 100) { S.toast = { kind: "bad", text: "The weights must add up to 100." }; render(); break; }
+      let id = "";
+      await run("Opening the round in QoreX", async () => { const r = await openRound(qorexActor(S.qorex), { mode, title: draft("new-title", p.title).trim(), brief: draft("new-brief", p.brief).trim(), criteria, panel }); id = r.id; return r; }, "Round opened");
+      if (id) { local.set(`bus:viewer:${id}`, S.qorex); location.hash = `#/r/${id}`; }
+      break;
+    }
+    case "view": setViewer(el.dataset.addr ?? ""); break;
+    case "play": playCue(); break;
+    case "play-all": playAll(); break;
+    case "copy-link": navigator.clipboard?.writeText(location.href).then(() => { S.toast = { kind: "ok", text: "Invite link copied." }; render(); }); break;
+    case "backup": backupFile(S.viewer); break;
+  }
+  if (!R) return;
+  const a = actorFor(S.viewer);
+  if (!a) return;
+  switch (act) {
+    case "publish-key": run("Binding your sealing key", () => publishKey(a, R), "Key bound and published"); break;
+    case "apply": {
+      const w = WORDS[R.mode];
+      const work = Object.fromEntries(w.workFields.map(([k]) => [k, draft(`ap-w-${k}`).trim()]));
+      const who = Object.fromEntries(w.whoFields.map(([k]) => [k, draft(`ap-h-${k}`).trim()]));
+      if (!work.headline || !who.name) { S.toast = { kind: "bad", text: `Fill in at least the ${w.workFields[0][1].toLowerCase()} and the ${w.whoFields[0][1].toLowerCase()}.` }; render(); break; }
+      run("Sealing both envelopes", () => apply(a, R, work, who), "Sealed and applied");
+      break;
+    }
+    case "score": {
+      const n = Number(el.dataset.n);
+      const values = R.criteria.map((_, i) => Number(draft(`sc-${n}-${i}`, String(R.candidates.find((c) => c.n === n)?.scores.get(a.address)?.values[i] ?? 7))));
+      run(`Signing your score for #${n}`, () => score(a, R, n, values), "Score signed");
+      break;
+    }
+    case "lock": run("Locking the scores", () => lock(a, R), "Scores locked"); break;
+    case "unveil": run("Unveiling to the panel", () => unveil(a, R, Number(el.dataset.n)), "Unveiled"); break;
+  }
+});
+
+window.addEventListener("hashchange", parseRoute);
+parseRoute();
