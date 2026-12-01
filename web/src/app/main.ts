@@ -3,11 +3,11 @@ import {
   backupFile, backupText, cast, castMember, castOrNew, connectQorex, friendly, local, prepareCastMember, qorexActor, rehearsalActor, restoreFile, restoreText, sealKeys,
   type Actor, type CastMember,
 } from "./actors";
-import { apply, checkKey, envelopeInfo, lock, openRound, publishKey, readWho, readWork, recuse, score, unveil, type KeyCheck } from "./flows";
+import { apply, checkKey, envelopeInfo, lock, openRound, publishKey, publishResults, readMySeal, readWho, readWork, recuse, reveal, score, unrevealed, unveil, type KeyCheck } from "./flows";
 import { toHex } from "@qorechain/qoreseal";
 import { findLeaks, redact, words, type Leak } from "./leaks";
 import { APPLICANTS, MODES, TEMPLATE, WORDS, type Mode, type Question } from "./presets";
-import { fetchLedger, foldRound, orderChecks, totals, weighted, type Entry, type Round } from "./round";
+import { fetchLedger, foldRound, orderChecks, scoresFinal, totals, weighted, type Entry, type Round } from "./round";
 
 const EXPLORER = "https://explore.qore.network";
 
@@ -28,6 +28,7 @@ const S = {
   questions: null as Question[] | null,
   leakAck: false,
   confirmRecuse: 0,
+  confirmResults: false,
   setup: [] as { text: string; state: "wait" | "busy" | "done" | "fail"; note?: string }[],
 };
 
@@ -164,14 +165,18 @@ function nextCue(R: Round) {
       if (!p) continue;
       return { who: a, text: `${castLabel(R, a)} answers the questions and seals two envelopes`, act: () => apply(rehearsalActor(a), R, p.work, p.who) };
     }
-    for (const [ri, r] of reviewers.entries()) for (const cand of R.candidates) if (!cand.scores.has(r.address) && !cand.recused.has(r.address)) {
+    for (const [ri, r] of reviewers.entries()) for (const cand of R.candidates) if (!(R.sealedScores ? cand.sealed : cand.scores).has(r.address) && !cand.recused.has(r.address)) {
       const a = applicants.find((x) => x.address === cand.address);
       const preset = a ? APPLICANTS[R.mode]?.[a.preset!]?.scores[ri] : undefined;
       if (preset === null) return { who: r, text: `${r.label} recognises ${w.applicant.toLowerCase()} #${cand.n} and steps aside`, act: () => recuse(rehearsalActor(r), R, cand.n) };
       const values = preset ?? R.criteria.map(() => 7);
-      return { who: r, text: `${r.label} reads ${w.applicant.toLowerCase()} #${cand.n}'s answers and signs a score`, act: () => score(rehearsalActor(r), R, cand.n, values) };
+      return { who: r, text: `${r.label} reads ${w.applicant.toLowerCase()} #${cand.n}'s answers and ${R.sealedScores ? "seals a score nobody else can see yet" : "signs a score"}`, act: () => score(rehearsalActor(r), R, cand.n, values) };
     }
     return { who: org, text: "The organizer locks the scores", act: () => lock(rehearsalActor(org), R) };
+  }
+  if (R.sealedScores && !R.results) {
+    for (const r of reviewers) if (unrevealed(R, r.address)) return { who: r, text: `${r.label} reveals their sealed scores`, act: () => reveal(rehearsalActor(r), R) };
+    return { who: org, text: "The organizer publishes the results", act: () => publishResults(rehearsalActor(org), R) };
   }
   for (const cand of R.candidates) if (!cand.unveil) {
     const a = applicants.find((x) => x.address === cand.address);
@@ -203,7 +208,7 @@ async function playAll() {
 }
 
 function setViewer(addr: string) {
-  if (addr !== S.viewer && !S.busy) { S.toast = null; S.leakAck = false; S.confirmRecuse = 0; for (const k of Object.keys(S.drafts)) if (k.startsWith("ap-") || k.startsWith("sc-")) delete S.drafts[k]; }
+  if (addr !== S.viewer && !S.busy) { S.toast = null; S.leakAck = false; S.confirmRecuse = 0; S.confirmResults = false; for (const k of Object.keys(S.drafts)) if (k.startsWith("ap-") || k.startsWith("sc-")) delete S.drafts[k]; }
   S.viewer = addr;
   if (S.route.id) local.set(`bus:viewer:${S.route.id}`, addr);
   render();
@@ -313,8 +318,8 @@ function home() {
       <ol class="steps">
         <li><b>The panel binds keys.</b> Each reviewer makes an ML-KEM-1024 key in their browser and signs it to their account with ML-DSA-87. The chain checks the signature.</li>
         <li><b>Applicants seal two envelopes.</b> The work, to every panel key. Who they are, to themselves only, with a SHA-256 commitment so it can't be swapped later.</li>
-        <li><b>Reviewers score the work.</b> Each score is a transaction signed with ML-DSA-87 (hybrid), to the round's mailbox address.</li>
-        <li><b>Lock, then unveil.</b> The organizer locks. Only after that block does each applicant re-seal their identity to the panel, which checks it against the commitment.</li>
+        <li><b>Reviewers score the work, sealed.</b> Each score goes on chain as a commitment, signed with ML-DSA-87 (hybrid). Nobody, the organizer included, sees a score until the lock, so no reviewer can follow another.</li>
+        <li><b>Lock, reveal, then unveil.</b> The organizer locks. Reviewers reveal their scores, each checked against its commitment, and the results are published. Only after that block does each applicant re-seal their identity to the panel, which checks it against the commitment.</li>
       </ol>
     </section>
 
@@ -414,7 +419,8 @@ function stages(R: Round) {
     { k: "open", label: "Opened", h: R.open?.height },
     { k: "panel", label: `${w.panel} keys`, h: R.keysReadyAt },
     { k: "apps", label: w.applicants, h: R.candidates[0]?.entry.height },
-    { k: "lock", label: "Scores locked", h: R.lock?.height },
+    { k: "lock", label: R.sealedScores ? "Sealed scores locked" : "Scores locked", h: R.lock?.height },
+    ...(R.sealedScores ? [{ k: "results", label: "Scores revealed", h: R.results?.height }] : []),
     { k: "unveil", label: "Unveiled", h: R.stage === "unveiled" ? Math.max(...R.candidates.map((c) => c.unveil!.entry.height)) : undefined },
   ];
   return `<ol class="stages" aria-label="Round stages">${st.map((s) => `<li class="${s.h ? "done" : ""} ${s.k === "lock" ? "lock" : ""}"><span>${esc(s.label)}</span><small>${s.h ? `block ${s.h}` : "—"}</small></li>`).join("")}</ol>`;
@@ -442,14 +448,22 @@ function cuePanel(R: Round) {
   const lines: string[] = [];
   const btn = (act: string, label: string, extra = "") => `<button class="btn ink" data-act="${act}" ${extra} ${S.busy || !a ? "disabled" : ""}>${label}</button>`;
   const missing = R.panel.filter((p) => !R.keys.has(p)).length;
-  if (!S.viewer) lines.push(`<p>Everyone can see this ledger and check its order. The envelopes stay sealed: only the panel can read the work, and only after the lock do they learn who did it.</p>`);
+  if (!S.viewer) lines.push(`<p>Everyone can see this ledger and check its order. The envelopes stay sealed: only the panel can read the work${R.sealedScores ? ", scores stay sealed until the lock," : ""} and only after ${R.sealedScores ? "the results" : "the lock"} do they learn who did it.</p>`);
   else if (me.kind === "organizer" || S.viewer === R.organizer) {
     if (!R.keysReadyAt) lines.push(`<p>Waiting for the panel to bind keys: ${R.panel.length - missing} of ${R.panel.length}.</p>`);
     else if (!R.lock) {
-      const want = R.panel.length * R.candidates.length - R.candidates.reduce((s, c) => s + c.recused.size, 0), got = R.candidates.reduce((s, c) => s + c.scores.size, 0);
-      lines.push(`<p>${R.candidates.length} ${esc(w.applicants.toLowerCase())}, ${got} of ${want} scores in. Locking ends scoring for good; after it, ${esc(w.applicants.toLowerCase())} can unveil.</p>`);
+      const want = R.panel.length * R.candidates.length - R.candidates.reduce((s, c) => s + c.recused.size, 0), got = R.candidates.reduce((s, c) => s + (R.sealedScores ? c.sealed : c.scores).size, 0);
+      lines.push(R.sealedScores
+        ? `<p>${R.candidates.length} ${esc(w.applicants.toLowerCase())}, ${got} of ${want} sealed scores in. You can't see them either. Locking ends scoring for good; then the panel reveals.</p>`
+        : `<p>${R.candidates.length} ${esc(w.applicants.toLowerCase())}, ${got} of ${want} scores in. Locking ends scoring for good; after it, ${esc(w.applicants.toLowerCase())} can unveil.</p>`);
       lines.push(`<div class="row">${btn("lock", "Lock the scores", R.candidates.length ? "" : "disabled")}<button class="btn ghost sm" data-act="copy-link">Copy invite link</button></div>`);
-    } else lines.push(`<p>Locked at block ${R.lock.height}. ${R.candidates.filter((c) => c.unveil).length} of ${R.candidates.length} unveiled.</p>`);
+    } else if (R.sealedScores && !R.results) {
+      const seals = R.candidates.flatMap((c) => [...c.sealed.values()]), open = seals.filter((x) => x.reveal).length, all = open === seals.length;
+      lines.push(`<p>Locked at block ${R.lock.height}. ${open} of ${seals.length} sealed scores revealed. Publishing the results closes the reveal; after it, ${esc(w.applicants.toLowerCase())} can unveil.</p>`);
+      lines.push(S.confirmResults && !all
+        ? `<p class="warn-text">${seals.length - open} score${seals.length - open > 1 ? "s haven't" : " hasn't"} been revealed. If you publish now, ${seals.length - open > 1 ? "they" : "it"} won't count, and that shows in the record.</p><div class="row">${btn("results", "Publish without them")}<button class="btn ghost sm" data-act="results-no">Wait</button></div>`
+        : `<div class="row">${btn(all ? "results" : "results-ask", "Publish the results")}</div>`);
+    } else lines.push(`<p>Locked at block ${R.lock.height}${R.results ? `, results at ${R.results.height}` : ""}. ${R.candidates.filter((c) => c.unveil).length} of ${R.candidates.length} unveiled.</p>`);
   }
   if (S.viewer && me.kind === "reviewer") {
     const k = R.keys.get(S.viewer), mine = sealKeys(S.viewer);
@@ -460,7 +474,9 @@ function cuePanel(R: Round) {
     } else if (!here) {
       lines.push(`<p class="warn-text">${wrong ? "The sealing key in this browser isn't the one you bound to this round, so it can't open the work." : "Your bound key isn't in this browser."} Restore your sealing-key backup to read the work.</p><div class="row"><label class="btn ghost sm file">Restore from file<input type="file" accept="application/json" data-act="restore" hidden></label></div><label class="paste-backup">Or paste the backup text<textarea rows="3" data-draft="restore-text" spellcheck="false" autocomplete="off"></textarea></label><div class="row"><button class="btn ghost sm" data-act="restore-text">Restore pasted backup</button></div>`);
     } else {
-      lines.push(`<p>Your key is bound${R.keysReadyAt ? "" : `; waiting for ${missing} more`}. ${R.lock ? "Scoring is closed." : R.candidates.length ? "Score each application below." : `No ${esc(w.applicants.toLowerCase())} yet.`}</p><div class="row"><button class="btn ghost sm" data-act="backup">Download key backup</button><button class="btn ghost sm" data-act="backup-copy">Copy backup</button></div>`);
+      const left = R.sealedScores && R.lock && !R.results ? unrevealed(R, S.viewer) : 0;
+      if (left) lines.push(`<p><b>Scores are locked.</b> Reveal your ${left} sealed score${left > 1 ? "s" : ""} now. ${left > 1 ? "Each is" : "It's"} checked against the commitment you made before the lock, so ${left > 1 ? "they" : "it"} can't change.</p><div class="row">${btn("reveal", left > 1 ? `Reveal my ${left} scores` : "Reveal my score")}</div>`);
+      lines.push(`<p>Your key is bound${R.keysReadyAt ? "" : `; waiting for ${missing} more`}. ${R.lock ? "Scoring is closed." : R.candidates.length ? `Score each application below.${R.sealedScores ? " Your scores are sealed: nobody, the organizer included, sees them until the lock." : ""}` : `No ${esc(w.applicants.toLowerCase())} yet.`}</p><div class="row"><button class="btn ghost sm" data-act="backup">Download key backup</button><button class="btn ghost sm" data-act="backup-copy">Copy backup</button></div>`);
     }
   }
   if (S.viewer && me.kind === "candidate") {
@@ -471,8 +487,9 @@ function cuePanel(R: Round) {
       else if (isClosed(R)) lines.push(`<p>Submissions closed ${esc(fmtClose(R.closesAt!))}.</p>`);
       else lines.push(applyForm(R));
     } else if (!R.lock) lines.push(`<p><b>Sealed.</b> The panel can read your work. Who you are stays sealed to you until the organizer locks the scores.</p><div class="row"><button class="btn ghost sm" data-act="backup">Download key backup</button><button class="btn ghost sm" data-act="backup-copy">Copy backup</button></div>`);
-    else if (!c.unveil) lines.push(`<p><b>Scores are locked at block ${R.lock.height}.</b> You can now unveil who you are to the panel.</p><div class="row">${btn("unveil", "Unveil to the panel", `data-n="${c.n}"`)}</div>`);
-    else lines.push(`<p>Unveiled at block ${c.unveil.entry.height}, after the lock at ${R.lock.height}.</p>`);
+    else if (!scoresFinal(R)) lines.push(`<p><b>Scores are locked at block ${R.lock.height}.</b> The panel is revealing them. You can unveil who you are once the results are published.</p>`);
+    else if (!c.unveil) lines.push(`<p><b>${R.sealedScores ? `Results published at block ${R.results!.height}.` : `Scores are locked at block ${R.lock.height}.`}</b> You can now unveil who you are to the panel.</p><div class="row">${btn("unveil", "Unveil to the panel", `data-n="${c.n}"`)}</div>`);
+    else lines.push(`<p>Unveiled at block ${c.unveil.entry.height}, after ${R.results ? `the results at ${R.results.height}` : `the lock at ${R.lock.height}`}.</p>`);
   }
   if (S.viewer && me.kind === "visitor" && !isRehearsal(R)) {
     if (R.keysReadyAt && !R.lock && !isClosed(R)) lines.push(applyForm(R));
@@ -560,7 +577,7 @@ function dossier(R: Round, cIdx: number) {
   const who = readWho(R, c.n, S.viewer);
   const wi = envelopeInfo(c.doc.work), hi = envelopeInfo(c.doc.who);
   const t = totals(R).find((x) => x.n === c.n)!;
-  const ranked = R.lock ? [...totals(R)].sort((a, b) => (b.total ?? 0) - (a.total ?? 0)).findIndex((x) => x.n === c.n) + 1 : 0;
+  const ranked = scoresFinal(R) ? [...totals(R)].sort((a, b) => (b.total ?? 0) - (a.total ?? 0)).findIndex((x) => x.n === c.n) + 1 : 0;
   const revealKey = `${R.id}:${c.n}:${S.viewer}`;
   const fresh = who && who.via === "unveil" && !S.seen.has(revealKey);
   if (who) S.seen.add(revealKey);
@@ -570,18 +587,25 @@ function dossier(R: Round, cIdx: number) {
     : `<div class="sealed">${bars(c.doc.work, 3)}<p class="sealed-k">Sealed to ${wi.recipients} panel key${wi.recipients > 1 ? "s" : ""} · ${(wi.bytes / 1024).toFixed(1)} KB · ML-KEM-1024</p></div>`;
   const whoHtml = who
     ? `<dl class="plain ${fresh ? "peel" : ""}">${w.whoFields.map(([k, l]) => `<dt>${esc(l)}</dt><dd><span class="ink-line">${esc(who.who[k])}</span></dd>`).join("")}</dl>
-       <p class="check ${who.matches ? "ok" : "bad"}">${who.matches ? "✓ Matches the commitment sealed at application" : "✕ Doesn't match the commitment"}${who.via === "unveil" ? ` · opened at block ${c.unveil!.entry.height}, after the lock at ${R.lock!.height}` : " · only you can read this until the lock"}</p>`
-    : `<div class="sealed who">${bars(c.doc.commit, 3)}<p class="sealed-k">${c.unveil ? `Unveiled to the panel at block ${c.unveil.entry.height}` : `Sealed to the ${w.applicant.toLowerCase()} · ${(hi.bytes / 1024).toFixed(1)} KB · opens after the lock`}</p></div>`;
+       <p class="check ${who.matches ? "ok" : "bad"}">${who.matches ? "✓ Matches the commitment sealed at application" : "✕ Doesn't match the commitment"}${who.via === "unveil" ? ` · opened at block ${c.unveil!.entry.height}, after ${R.results ? `the results at ${R.results.height}` : `the lock at ${R.lock!.height}`}` : ` · only you can read this until ${R.sealedScores ? "the results" : "the lock"}`}</p>`
+    : `<div class="sealed who">${bars(c.doc.commit, 3)}<p class="sealed-k">${c.unveil ? `Unveiled to the panel at block ${c.unveil.entry.height}` : `Sealed to the ${w.applicant.toLowerCase()} · ${(hi.bytes / 1024).toFixed(1)} KB · opens after ${R.sealedScores ? "the results" : "the lock"}`}</p></div>`;
 
   const revs = R.panel;
   const scoreRows = revs.map((r, ri) => {
     const s = c.scores.get(r), rec = c.recused.get(r);
     if (rec) return `<tr class="recused"><th scope="row">${esc(roleOf(R, r).label)}</th><td colspan="${R.criteria.length + 1}">Stepped aside: recognised the ${esc(w.applicant.toLowerCase())}</td><td>${rec.pq ? `<span class="pq" title="Hybrid ML-DSA-87 signature">ML-DSA</span>` : ""}${txLink(rec.hash, `#${rec.height}`)}</td></tr>`;
+    const pq = (e: Entry) => `${e.pq ? `<span class="pq" title="Hybrid ML-DSA-87 signature">ML-DSA</span>` : ""}${txLink(e.hash, `#${e.height}`)}`;
+    const sl = c.sealed.get(r);
+    if (sl && !s) {
+      const own = r === S.viewer ? readMySeal(R, c.n, r) : null;
+      if (own) return `<tr class="sealed-row own"><th scope="row">${esc(roleOf(R, r).label)}</th>${R.criteria.map((_, i) => `<td>${own.values[i]}</td>`).join("")}<td class="tot">${weighted(R.criteria, own.values).toFixed(0)}</td><td title="Sealed: only you can see this until you reveal it after the lock">sealed · ${pq(sl.entry)}</td></tr>`;
+      return `<tr class="sealed-row"><th scope="row">${esc(roleOf(R, r).label)}</th><td colspan="${R.criteria.length + 1}"><span class="mini-bars" aria-hidden="true">${bars(sl.commit, 1)}</span>Sealed score${R.lock ? ", not revealed yet" : ""}</td><td>${pq(sl.entry)}</td></tr>`;
+    }
     return `<tr><th scope="row">${esc(roleOf(R, r).label)}</th>${R.criteria.map((_, i) => `<td>${s ? s.values[i] : "·"}</td>`).join("")}<td class="tot">${s ? weighted(R.criteria, s.values).toFixed(0) : "—"}</td><td>${s ? `${s.entry.pq ? `<span class="pq" title="Hybrid ML-DSA-87 signature">ML-DSA</span>` : ""}${txLink(s.entry.hash, `#${s.entry.height}`)}` : ""}</td></tr>`;
   }).join("");
 
   const canScore = me.kind === "reviewer" && !R.lock && !!work && !!actorFor(S.viewer) && !c.recused.has(S.viewer);
-  const mine = c.scores.get(S.viewer);
+  const mine = R.sealedScores ? readMySeal(R, c.n, S.viewer) : c.scores.get(S.viewer);
   const recuseBox = !canScore ? "" : S.confirmRecuse === c.n
     ? `<div class="recuse confirm"><p>This goes on the record: you recognised ${esc(w.applicant.toLowerCase())} #${c.n}. ${mine ? "Your score for them will be withdrawn, and you" : "You"} won't be able to score them.</p><div class="row"><button class="btn ink sm" data-act="recuse-yes" data-n="${c.n}" ${S.busy ? "disabled" : ""}>Yes, step aside</button><button class="btn ghost sm" data-act="recuse-no">Cancel</button></div></div>`
     : `<div class="recuse"><button class="link-btn" data-act="recuse" data-n="${c.n}">I think I know who this is</button></div>`;
@@ -590,13 +614,13 @@ function dossier(R: Round, cIdx: number) {
       const k = `sc-${c.n}-${i}`, v = draft(k, String(mine?.values[i] ?? 7));
       return `<label class="slider"><span>${esc(cr.name)} <small>${cr.weight}%</small></span><input type="range" min="1" max="10" step="1" data-draft="${k}" value="${esc(v)}"><output>${esc(v)}</output></label>`;
     }).join("")}
-    <button class="btn ink sm" data-act="score" data-n="${c.n}" ${S.busy ? "disabled" : ""}>${mine ? "Sign a new score" : "Sign and send score"}</button>
+    <button class="btn ink sm" data-act="score" data-n="${c.n}" ${S.busy ? "disabled" : ""}>${R.sealedScores ? (mine ? "Seal a new score" : "Seal and send score") : mine ? "Sign a new score" : "Sign and send score"}</button>${R.sealedScores ? `<p class="fine">Sealed: the chain gets a commitment. Nobody sees your score until you reveal it after the lock.</p>` : ""}
   </div>${recuseBox}` : "";
 
   return `<article class="dossier ${who ? "revealed" : ""}" aria-label="${esc(w.applicant)} ${c.n}">
     <header class="d-head">
       <div><p class="d-n">${esc(w.applicant)} <b>#${c.n}</b></p><p class="d-meta">applied at ${txLink(c.entry.hash, `block ${c.entry.height}`)}${c.entry.pq ? ` · <span class="pq">ML-DSA</span>` : ""}</p></div>
-      ${R.lock && t.total != null ? `<div class="rank"><span>${ranked === 1 ? "1st" : ranked === 2 ? "2nd" : ranked === 3 ? "3rd" : `${ranked}th`}</span><b>${t.total.toFixed(1)}</b><small>of 100</small></div>` : t.count ? `<div class="rank pending"><b>${t.total!.toFixed(1)}</b><small>${t.count}/${revs.length - c.recused.size} scores</small></div>` : ""}
+      ${scoresFinal(R) && t.total != null ? `<div class="rank"><span>${ranked === 1 ? "1st" : ranked === 2 ? "2nd" : ranked === 3 ? "3rd" : `${ranked}th`}</span><b>${t.total.toFixed(1)}</b><small>of 100</small></div>` : t.count ? `<div class="rank pending"><b>${t.total!.toFixed(1)}</b><small>${t.count}/${revs.length - c.recused.size} scores</small></div>` : ""}
     </header>
     <section class="env"><p class="env-k">Envelope 1 · ${esc(w.work)}</p>${workHtml}</section>
     <section class="env who"><p class="env-k">Envelope 2 · ${esc(w.who)}</p>${whoHtml}</section>
@@ -613,6 +637,9 @@ function docket(R: Round) {
       case "key": return `${who} bound a sealing key`;
       case "apply": return `${who} sealed an application`;
       case "score": return `${who} scored #${esc(e.args[0])}`;
+      case "seal": return `${who} sealed a score for #${esc(e.args[0])}`;
+      case "reveal": return `${who} revealed their score for #${esc(e.args[0])}`;
+      case "results": return `${who} published the results`;
       case "lock": return `${who} locked the scores`;
       case "recuse": return `${who} recognised #${esc(e.args[0])} and stepped aside`;
       case "unveil": return `${who} unveiled to the panel`;
@@ -797,11 +824,16 @@ document.addEventListener("click", async (ev) => {
     case "recuse-yes": { const n = Number(el.dataset.n); S.confirmRecuse = 0; run(`Stepping aside for #${n}`, () => recuse(a, R, n), "Stepped aside, on the record"); break; }
     case "score": {
       const n = Number(el.dataset.n);
-      const values = R.criteria.map((_, i) => Number(draft(`sc-${n}-${i}`, String(R.candidates.find((c) => c.n === n)?.scores.get(a.address)?.values[i] ?? 7))));
-      run(`Signing your score for #${n}`, () => score(a, R, n, values), "Score signed");
+      const prev = R.sealedScores ? readMySeal(R, n, a.address) : R.candidates.find((c) => c.n === n)?.scores.get(a.address);
+      const values = R.criteria.map((_, i) => Number(draft(`sc-${n}-${i}`, String(prev?.values[i] ?? 7))));
+      run(R.sealedScores ? `Sealing your score for #${n}` : `Signing your score for #${n}`, () => score(a, R, n, values), R.sealedScores ? "Score sealed" : "Score signed");
       break;
     }
     case "lock": run("Locking the scores", () => lock(a, R), "Scores locked"); break;
+    case "reveal": run("Revealing your sealed scores", () => reveal(a, R), "Scores revealed"); break;
+    case "results-ask": S.confirmResults = true; render(); break;
+    case "results-no": S.confirmResults = false; render(); break;
+    case "results": S.confirmResults = false; run("Publishing the results", () => publishResults(a, R), "Results published"); break;
     case "unveil": run("Unveiling to the panel", () => unveil(a, R, Number(el.dataset.n)), "Unveiled"); break;
   }
 });

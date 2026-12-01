@@ -5,17 +5,17 @@ import { verifyMessageWithChain } from "@qorechain/qoresign/network";
 import { CHAIN_ID, REST } from "../../../lib/tx.mjs";
 import { sealKeys, sealKeysOrNew, type Actor } from "./actors";
 import type { Mode, Question } from "./presets";
-import { TAG, newRoundId, panelFingerprint, putDoc, shaHex, type Criterion, type Round } from "./round";
+import { TAG, newRoundId, panelFingerprint, putDoc, scoreCommit, shaHex, type Criterion, type Round } from "./round";
 
 const enc = (s: string) => new TextEncoder().encode(s);
 const dec = (b: Uint8Array) => new TextDecoder().decode(b);
-const purpose = (what: "work" | "who" | "unveil", id: string) => `bus/${what}/${id}`;
+const purpose = (what: "work" | "who" | "unveil" | "score", id: string) => `bus/${what}/${id}`;
 
 export type RoundDraft = { title: string; mode: Mode; brief: string; criteria: Criterion[]; questions: Question[]; panel: string[]; closesAt?: string };
 
 export async function openRound(a: Actor, draft: RoundDraft) {
   const id = newRoundId();
-  const sha = await putDoc({ kind: "round", id, organizer: a.address, created: new Date().toISOString(), ...draft });
+  const sha = await putDoc({ kind: "round", id, organizer: a.address, created: new Date().toISOString(), scoring: "sealed", ...draft });
   const tx = await a.post(id, `${TAG} open ${id} ${sha}`);
   return { id, ...tx };
 }
@@ -68,12 +68,62 @@ export async function apply(a: Actor, R: Round, work: Work, who: Who) {
   return a.post(R.id, `${TAG} apply ${R.id} ${sha}`);
 }
 
-export const score = (a: Actor, R: Round, n: number, values: number[]) => a.post(R.id, `${TAG} score ${R.id} ${n} ${values.join(",")}`);
+/** Public scoring, for rounds opened before sealed scores existed. */
+const scorePublic = (a: Actor, R: Round, n: number, values: number[]) => a.post(R.id, `${TAG} score ${R.id} ${n} ${values.join(",")}`);
+
+/**
+ * Sealed scoring. The chain gets a commitment; the scores and salt go in an envelope sealed to the reviewer's own
+ * key, so they can be recovered from the key backup to reveal after the lock. Nobody, the organizer included,
+ * sees a score before then, so reviewers can't anchor on each other.
+ */
+export async function score(a: Actor, R: Round, n: number, values: number[]) {
+  if (!R.sealedScores) return scorePublic(a, R, n, values);
+  const own = sealKeys(a.address);
+  if (!own) throw new Error("this browser doesn't have your sealing key. Restore your backup first.");
+  const salt = toHex(crypto.getRandomValues(new Uint8Array(16)));
+  const box = seal({ chainId: CHAIN_ID, purpose: purpose("score", R.id), mode: "mlkem", recipients: [{ mlkemPublicKey: own.mlkemPublicKey }], plaintext: enc(JSON.stringify({ n, values, salt })) });
+  const sha = await putDoc({ kind: "seal", round: R.id, n, reviewer: a.address, commit: scoreCommit(R.id, n, a.address, values, salt), box: envelopeToText(box) });
+  return a.post(R.id, `${TAG} seal ${R.id} ${n} ${sha}`);
+}
+
+/** Your own sealed score, opened with your key. Only you can read it before the reveal. */
+export function readMySeal(R: Round, n: number, viewer: string | null): { values: number[]; salt: string } | null {
+  const sl = viewer ? R.candidates.find((x) => x.n === n)?.sealed.get(viewer) : undefined;
+  const k = viewer ? sealKeys(viewer) : null;
+  if (!sl || !k) return null;
+  try {
+    const v = JSON.parse(dec(open({ chainId: CHAIN_ID, purpose: purpose("score", R.id), envelope: envelopeFromText(sl.doc.box), keys: k })));
+    return scoreCommit(R.id, n, viewer!, v.values, v.salt) === sl.commit ? { values: v.values, salt: v.salt } : null;
+  } catch { return null; }
+}
+
+/** After the lock: open each of your sealed scores on chain. One transaction per applicant. */
+export async function reveal(a: Actor, R: Round) {
+  let last: any = null;
+  for (const c of R.candidates) {
+    const sl = c.sealed.get(a.address);
+    if (!sl || sl.reveal) continue;
+    const mine = readMySeal(R, c.n, a.address);
+    if (!mine) throw new Error(`couldn't open your sealed score for #${c.n}. Restore your sealing-key backup first.`);
+    last = await a.post(R.id, `${TAG} reveal ${R.id} ${c.n} ${mine.values.join(",")} ${mine.salt}`);
+  }
+  return last;
+}
+export const unrevealed = (R: Round, reviewer: string) => R.candidates.filter((c) => { const s = c.sealed.get(reviewer); return s && !s.reveal; }).length;
+
+/** The organizer closes the reveal and publishes the totals. Identities can open only after this. */
+export async function publishResults(a: Actor, R: Round) {
+  const seals = R.candidates.flatMap((c) => [...c.sealed.entries()].map(([rev, s]) => ({ candidate: c.n, reviewer: rev, revealed: !!s.reveal })));
+  const sha = await putDoc({ kind: "results", round: R.id, lock: R.lock!.hash, seals });
+  return a.post(R.id, `${TAG} results ${R.id} ${sha}`);
+}
 /** "I think I know who this is": on the record, and this reviewer's score for them stops counting. */
 export const recuse = (a: Actor, R: Round, n: number) => a.post(R.id, `${TAG} recuse ${R.id} ${n}`);
 
 export async function lock(a: Actor, R: Round) {
-  const table = R.candidates.flatMap((c) => [...c.scores.entries()].map(([rev, s]) => ({ candidate: c.n, reviewer: rev, values: s.values, tx: s.entry.hash })));
+  const table = R.sealedScores
+    ? R.candidates.flatMap((c) => [...c.sealed.entries()].map(([rev, s]) => ({ candidate: c.n, reviewer: rev, commit: s.commit, tx: s.entry.hash })))
+    : R.candidates.flatMap((c) => [...c.scores.entries()].map(([rev, s]) => ({ candidate: c.n, reviewer: rev, values: s.values, tx: s.entry.hash })));
   const recused = R.candidates.flatMap((c) => [...c.recused.entries()].map(([rev, e]) => ({ candidate: c.n, reviewer: rev, tx: e.hash })));
   const sha = await putDoc({ kind: "lock", round: R.id, scores: table, recused });
   return a.post(R.id, `${TAG} lock ${R.id} ${sha}`);

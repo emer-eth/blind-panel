@@ -85,6 +85,8 @@ export type Criterion = { name: string; weight: number };
 export type Candidate = {
   n: number; address: string; entry: Entry; doc: any;
   scores: Map<string, { values: number[]; entry: Entry }>;
+  /** Sealed rounds: commitments made before the lock, opened (into `scores`) after it. */
+  sealed: Map<string, { commit: string; entry: Entry; doc: any; reveal?: Entry }>;
   /** Reviewers who said they recognised this applicant; their scores for them don't count. */
   recused: Map<string, Entry>;
   unveil?: { entry: Entry; doc: any };
@@ -94,14 +96,22 @@ export type Round = {
   doc?: any; open?: Entry; organizer?: string; panel: string[]; criteria: Criterion[]; mode: Mode; questions: Question[];
   keys: Map<string, { kemPub: Uint8Array; entry: Entry; doc: any; sha: string }>;
   keysReadyAt?: number; closesAt?: number; candidates: Candidate[]; lock?: Entry; lockDoc?: any;
-  stage: "none" | "panel" | "applications" | "locked" | "unveiled";
+  /** Sealed scoring: nobody sees a score until the lock. Rounds opened before it existed score in public. */
+  sealedScores: boolean; results?: Entry;
+  stage: "none" | "panel" | "applications" | "locked" | "results" | "unveiled";
 };
+
+/** What a sealed score commits to. The reviewer's address is inside, so nobody can copy another's commitment. */
+export const scoreCommit = (id: string, n: number, reviewer: string, values: number[], salt: string) =>
+  shaHex(`${TAG}-score|${id}|${n}|${reviewer}|${values.join(",")}|${salt}`);
+/** Scores are final (and identities may open) once this is true. */
+export const scoresFinal = (R: Round) => (R.sealedScores ? !!R.results : !!R.lock);
 
 export const panelFingerprint = (keys: Uint8Array[]) => shaHex(keys.map((k) => shaHex(k)).join(","));
 
 export async function foldRound(id: string, entries: Entry[]): Promise<Round> {
-  const R: Round = { id, mailbox: mailbox(id), entries, panel: [], criteria: [], mode: "hiring", questions: [], keys: new Map(), candidates: [], stage: "none" };
-  const shaOf = (e: Entry) => (e.kind === "score" ? null : e.args[e.kind === "unveil" ? 1 : 0]);
+  const R: Round = { id, mailbox: mailbox(id), entries, panel: [], criteria: [], mode: "hiring", questions: [], keys: new Map(), candidates: [], sealedScores: false, stage: "none" };
+  const shaOf = (e: Entry) => (["score", "recuse", "reveal"].includes(e.kind) ? null : e.args[e.kind === "unveil" || e.kind === "seal" ? 1 : 0]);
   await Promise.all(entries.map(async (e) => { const s = shaOf(e); if (s && /^[0-9a-f]{64}$/.test(s)) e.doc = await getDoc(s); }));
 
   const bad = (e: Entry, why: string) => { e.ok = false; e.why = why; };
@@ -117,6 +127,7 @@ export async function foldRound(id: string, entries: Entry[]): Promise<Round> {
       R.questions = Array.isArray(d.questions) && d.questions.length ? d.questions : LEGACY_QUESTIONS;
       const close = Date.parse(d.closesAt ?? "");
       if (Number.isFinite(close)) R.closesAt = close;
+      R.sealedScores = d.scoring === "sealed";
       e.ok = true; continue;
     }
     const inPanel = R.panel.includes(e.sender);
@@ -142,11 +153,12 @@ export async function foldRound(id: string, entries: Entry[]): Promise<Round> {
         if (!d || d.kind !== "apply" || d.round !== id || d.candidate !== e.sender || !d.work || !d.who || !/^[0-9a-f]{64}$/.test(d.commit ?? "")) { bad(e, "its application document doesn't match"); break; }
         const fp = panelFingerprint(R.panel.map((p) => R.keys.get(p)!.kemPub));
         if (d.panelKeys !== fp) { bad(e, "sealed to a different set of panel keys"); break; }
-        R.candidates.push({ n: R.candidates.length + 1, address: e.sender, entry: e, doc: d, scores: new Map(), recused: new Map() });
+        R.candidates.push({ n: R.candidates.length + 1, address: e.sender, entry: e, doc: d, scores: new Map(), sealed: new Map(), recused: new Map() });
         e.ok = true; break;
       }
       case "score": {
         if (!inPanel) { bad(e, "not on the panel"); break; }
+        if (R.sealedScores) { bad(e, "this round takes sealed scores only"); break; }
         if (R.lock) { bad(e, "after the lock, so it doesn't count"); break; }
         const c = R.candidates.find((x) => String(x.n) === e.args[0]);
         if (!c) { bad(e, "no such candidate yet"); break; }
@@ -158,6 +170,41 @@ export async function foldRound(id: string, entries: Entry[]): Promise<Round> {
         c.scores.set(e.sender, { values, entry: e });
         e.ok = true; break;
       }
+      case "seal": {
+        if (!R.sealedScores) { bad(e, "this round scores in public"); break; }
+        if (!inPanel) { bad(e, "not on the panel"); break; }
+        if (R.lock) { bad(e, "after the lock, so it doesn't count"); break; }
+        const c = R.candidates.find((x) => String(x.n) === e.args[0]);
+        if (!c) { bad(e, "no such candidate yet"); break; }
+        if (c.recused.has(e.sender)) { bad(e, "this reviewer had stepped aside for this applicant"); break; }
+        if (!d || d.kind !== "seal" || d.round !== id || d.n !== c.n || d.reviewer !== e.sender || !/^[0-9a-f]{64}$/.test(d.commit ?? "")) { bad(e, "its sealed-score document doesn't match"); break; }
+        const prev = c.sealed.get(e.sender);
+        if (prev) prev.entry.note = "replaced by a later sealed score";
+        c.sealed.set(e.sender, { commit: d.commit, entry: e, doc: d });
+        e.ok = true; break;
+      }
+      case "reveal": {
+        if (!R.sealedScores) { bad(e, "this round scores in public"); break; }
+        if (!R.lock) { bad(e, "before the lock, so it doesn't count"); break; }
+        if (R.results) { bad(e, "after the results were published"); break; }
+        const c = R.candidates.find((x) => String(x.n) === e.args[0]);
+        const sl = c?.sealed.get(e.sender);
+        if (!c || !sl) { bad(e, "no sealed score from this reviewer to open"); break; }
+        if (sl.reveal) { bad(e, "already revealed"); break; }
+        const values = (e.args[1] ?? "").split(",").map(Number), salt = e.args[2] ?? "";
+        if (values.length !== R.criteria.length || values.some((v) => !Number.isInteger(v) || v < 1 || v > 10)) { bad(e, "scores must be 1–10 for each criterion"); break; }
+        if (scoreCommit(id, c.n, e.sender, values, salt) !== sl.commit) { bad(e, "doesn't match the sealed commitment"); break; }
+        sl.reveal = e;
+        c.scores.set(e.sender, { values, entry: e });
+        e.ok = true; break;
+      }
+      case "results": {
+        if (!R.sealedScores) { bad(e, "this round scores in public"); break; }
+        if (e.sender !== R.organizer) { bad(e, "only the organizer can publish results"); break; }
+        if (!R.lock) { bad(e, "before the lock"); break; }
+        if (R.results) { bad(e, "already published"); break; }
+        R.results = e; e.ok = true; break;
+      }
       case "recuse": {
         if (!inPanel) { bad(e, "not on the panel"); break; }
         if (R.lock) { bad(e, "after the lock"); break; }
@@ -166,6 +213,8 @@ export async function foldRound(id: string, entries: Entry[]): Promise<Round> {
         if (c.recused.has(e.sender)) { bad(e, "already stepped aside"); break; }
         const prev = c.scores.get(e.sender);
         if (prev) { prev.entry.note = "withdrawn: the reviewer later said they recognised this applicant"; c.scores.delete(e.sender); }
+        const sl = c.sealed.get(e.sender);
+        if (sl) { sl.entry.note = "withdrawn: the reviewer later said they recognised this applicant"; c.sealed.delete(e.sender); }
         c.recused.set(e.sender, e);
         e.ok = true; break;
       }
@@ -178,6 +227,7 @@ export async function foldRound(id: string, entries: Entry[]): Promise<Round> {
       case "unveil": {
         const c = R.candidates.find((x) => String(x.n) === e.args[0]);
         if (!R.lock) { bad(e, "before the lock, so it doesn't count"); break; }
+        if (R.sealedScores && !R.results) { bad(e, "before the results were published, so it doesn't count"); break; }
         if (!c || c.address !== e.sender) { bad(e, "only the candidate can unveil themselves"); break; }
         if (c.unveil) { bad(e, "already unveiled"); break; }
         if (!d || d.kind !== "unveil" || d.round !== id || d.n !== c.n || !d.who) { bad(e, "its document doesn't match"); break; }
@@ -187,7 +237,7 @@ export async function foldRound(id: string, entries: Entry[]): Promise<Round> {
       default: bad(e, `unknown step "${e.kind}"`);
     }
   }
-  R.stage = !R.open ? "none" : !R.keysReadyAt ? "panel" : !R.lock ? "applications" : R.candidates.every((c) => c.unveil) ? "unveiled" : "locked";
+  R.stage = !R.open ? "none" : !R.keysReadyAt ? "panel" : !R.lock ? "applications" : R.candidates.every((c) => c.unveil) ? "unveiled" : R.results ? "results" : "locked";
   return R;
 }
 
@@ -218,7 +268,25 @@ export function orderChecks(R: Round) {
       const rec = R.candidates.flatMap((c) => [...c.recused.values()]);
       return rec.length ? [{ ok: true, wait: false, text: `${rec.length} reviewer${rec.length > 1 ? "s" : ""} stepped aside after recognising an applicant; ${rec.length > 1 ? "their scores" : "that score"} for them ${rec.length > 1 ? "don't" : "doesn't"} count` }] : [];
     })(),
-    { ok: !!R.lock && scores.every((h) => h < R.lock!.height), wait: !R.lock, text: R.lock ? `All ${scores.length} counted scores signed before the lock at block ${R.lock.height}` : `${scores.length} score${scores.length === 1 ? "" : "s"} signed; not locked yet` },
-    { ok: !!R.lock && unveils.length > 0 && unveils.every((h) => h > R.lock!.height), wait: !unveils.length, text: unveils.length ? `${unveils.length} of ${R.candidates.length} identities opened, all after block ${R.lock?.height}` : "No identity opened yet" },
+    ...(R.sealedScores ? sealedChecks(R) : [
+      { ok: !!R.lock && scores.every((h) => h < R.lock!.height), wait: !R.lock, text: R.lock ? `All ${scores.length} counted scores signed before the lock at block ${R.lock.height}` : `${scores.length} score${scores.length === 1 ? "" : "s"} signed; not locked yet` },
+    ]),
+    ...(() => {
+      const after = R.sealedScores ? R.results : R.lock;
+      return [{ ok: !!after && unveils.length > 0 && unveils.every((h) => h > after.height), wait: !unveils.length, text: unveils.length ? `${unveils.length} of ${R.candidates.length} identities opened, all after ${R.sealedScores ? "the results at block" : "the lock at block"} ${after?.height}` : "No identity opened yet" }];
+    })(),
   ];
+}
+
+function sealedChecks(R: Round) {
+  const seals = R.candidates.flatMap((c) => [...c.sealed.values()]);
+  const revealed = seals.filter((s) => s.reveal);
+  const out = [{ ok: !!R.lock && seals.every((s) => s.entry.height < R.lock!.height), wait: !R.lock,
+    text: R.lock ? `All ${seals.length} scores sealed before the lock at block ${R.lock.height}; nobody could see a score before it` : `${seals.length} score${seals.length === 1 ? "" : "s"} sealed; nobody can see them until the lock` }];
+  if (R.lock) out.push({ ok: !!R.results && revealed.length === seals.length, wait: !R.results,
+    text: R.results
+      ? revealed.length === seals.length ? `All ${seals.length} scores revealed after the lock, each matching its commitment` : `${revealed.length} of ${seals.length} scores revealed; ${seals.length - revealed.length} never opened and ${seals.length - revealed.length === 1 ? "doesn't" : "don't"} count`
+      : `${revealed.length} of ${seals.length} scores revealed so far, each matching its commitment` });
+  if (R.results) out.push({ ok: true, wait: false, text: `Results published at block ${R.results.height}, before any identity could open` });
+  return out;
 }

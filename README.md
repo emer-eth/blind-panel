@@ -2,7 +2,7 @@
 
 **Judge the work. Then meet the person.**
 
-Blind Until Scored runs blind reviews on QoreChain with post-quantum cryptography. Every application is sealed in two envelopes with ML-KEM-1024. The panel can open the work. Names, schools and past employers stay sealed until every score is locked on chain, and the block order proves it.
+Blind Until Scored runs blind reviews on QoreChain with post-quantum cryptography. Every application is sealed in two envelopes with ML-KEM-1024. The panel can open the work. Scores are sealed too, so no reviewer can follow another. Names, schools and past employers stay sealed until every score is locked and revealed on chain, and the block order proves it.
 
 Built for **Build Before Q-Day**, category **Encrypted Apps**. Testnet only (`qorechain-diana`).
 
@@ -25,16 +25,19 @@ Blind review only works if nobody peeks early. Today that rests on trust: someon
 1. **The organizer opens a round.** The round's title, criteria, weights, panel and closing time go in a document; a transaction carries its hash. The page counts down to the close, and any application whose block timestamp is after it is ignored.
 2. **The panel binds keys.** Each reviewer makes an ML-KEM-1024 key in the browser and signs a message naming it with their account's **ML-DSA-87 hybrid** signature. Anyone can check the binding with the chain (`verifyMessageWithChain`, `requirePq: true`). Where the wallet allows it, the same key is also put in the chain's **KEM key registry** (`MsgRegisterKEMKey`) and the app shows that the two match.
 3. **Applicants seal two envelopes.** The work is sealed to every panel key. Who they are is sealed to their own key, with a SHA-256 commitment of the exact bytes, so it can't be swapped later. The application records a fingerprint of the panel keys it was sealed to.
-4. **Reviewers score the work.** Each score is a hybrid-signed (secp256k1 + ML-DSA-87) transaction.
-5. **The organizer locks.** The lock transaction carries the hash of the score table it froze. Scores after it don't count.
-6. **Applicants unveil.** After the lock, each applicant opens their own identity envelope and re-seals it to the panel. Reviewers check it against the commitment.
+4. **Reviewers score the work, sealed.** Each score goes on chain as a SHA-256 commitment over the round, the applicant, the reviewer's own address, the scores and a random salt. The scores and salt are also sealed to the reviewer's own ML-KEM key, so their key backup can always recover them. Nobody, the organizer included, sees a score before the lock, so nobody can anchor on anyone else. Because the address is inside the commitment, copying another reviewer's commitment gets you nothing you can reveal.
+5. **The organizer locks.** The lock transaction carries the hash of the table of commitments it froze. Seals after it don't count.
+6. **Reviewers reveal.** Each reveal shows the scores and salt, and every reader checks them against the commitment. A score can't change after the lock, only be revealed or left sealed.
+7. **The organizer publishes the results.** That closes the reveal. Anything still sealed doesn't count, and the record says so.
+8. **Applicants unveil.** Only after the results, each applicant opens their own identity envelope and re-seals it to the panel. Reviewers check it against the commitment. So every score is fixed and public before any name opens.
 
 The page folds the round's transactions in block order and shows what they prove:
 
 - Panel keys bound at block *k*, before the first application at *a*.
 - All applications sealed before submissions closed (the closing time, or the lock if it came first).
-- All *n* counted scores signed before the lock at block *L*.
-- Every identity opened after block *L*.
+- All *n* scores sealed before the lock at block *L*.
+- Every score revealed after the lock, each matching its commitment (or how many never were).
+- Results published at block *P*, and every identity opened after it.
 - Each reviewer's binding verified on chain (and matching the KEM registry where present).
 
 ### Guarding against recognition
@@ -52,13 +55,15 @@ Writing style alone can still identify someone. Fixing that would mean rewriting
 A round is a mailbox address derived from its id (`bech32("qor", sha256("blind-until-scored/round/<id>")[0:20])`); nobody holds its key. Every step is a 1 uqor `MsgSend` to it with a memo:
 
 ```
-bus1 open   <round> <sha256 of round document>
-bus1 key    <round> <sha256 of key binding>
-bus1 apply  <round> <sha256 of application>
-bus1 score  <round> <applicant #> <1–10 per criterion>
-bus1 recuse <round> <applicant #>
-bus1 lock   <round> <sha256 of the frozen score table>
-bus1 unveil <round> <applicant #> <sha256 of unveil envelope>
+bus1 open    <round> <sha256 of round document>
+bus1 key     <round> <sha256 of key binding>
+bus1 apply   <round> <sha256 of application>
+bus1 seal    <round> <applicant #> <sha256 of sealed score>
+bus1 recuse  <round> <applicant #>
+bus1 lock    <round> <sha256 of the frozen commitments>
+bus1 reveal  <round> <applicant #> <1–10 per criterion> <salt>
+bus1 results <round> <sha256 of results>
+bus1 unveil  <round> <applicant #> <sha256 of unveil envelope>
 ```
 
 Anyone can rebuild a round from `GET /cosmos/tx/v1beta1/txs?query=transfer.recipient='<mailbox>'`. The rules (who may do what, and when) are applied by every reader in the same way; anything out of turn shows as "ignored" with the reason.
@@ -117,7 +122,8 @@ Each round's mailbox address is shown on its page.
 
 ## Limits, honestly
 
-- A score is public once it's sent. Reviewers can see each other's scores before the lock; sealed scoring would be the next step.
+- A reviewer can refuse to reveal a sealed score. It can't be changed, only withheld, and a withheld score shows in the record and doesn't count.
+- Rounds opened before sealed scoring existed keep their public `bus1 score` rule.
 - An applicant's account address is visible on chain. Use a fresh account per round for full anonymity.
 - An applicant could tell a reviewer who they are off chain. The system proves the panel *couldn't* open identities early, not that nobody spoke.
 - If an applicant loses their sealing key (and its backup), they can't unveil.

@@ -325,3 +325,11 @@ select { font: 14px var(--sans); color: var(--ink); background: var(--sheet); bo
 
 .paste-backup { display: grid; gap: 6px; margin-top: 10px; font-size: 14px; }
 .paste-backup textarea { font-family: "IBM Plex Mono", monospace; font-size: 12px; }
+
+/* sealed scores */
+tr.sealed-row td:first-of-type { color: var(--mute); font-family: var(--sans); }
+tr.sealed-row .mini-bars { display: inline-block; width: 64px; margin-right: 10px; vertical-align: middle; }
+tr.sealed-row .mini-bars .bar { height: 10px; }
+tr.sealed-row.own td { color: var(--ink); }
+tr.sealed-row.own td:last-child { color: var(--mute); font: 11px var(--mono); white-space: nowrap; }
+.score-form .fine { margin: 6px 0 0; }

@@ -34,6 +34,25 @@ console.log("first press:", await page.locator(".toast").innerText());
 while (await page.locator(".leak-list li").count()) await page.getByRole("button", { name: "Remove it" }).first().click();
 console.log("after removing:", await page.locator(".leak-ok").innerText());
 await shot("1c-clean");
+// play cue by cue up to the lock, then check that nobody can see anyone else's score yet
+for (;;) {
+  const t = await page.locator(".playbar .next").innerText();
+  if (/locks the scores/.test(t)) break;
+  await page.getByRole("button", { name: "Play this cue" }).click();
+  await page.waitForFunction((prev) => {
+    const n = document.querySelector(".playbar .next"), b = [...document.querySelectorAll(".playbar button")].find((x) => x.textContent.includes("Play this cue"));
+    return n && n.textContent !== prev && b && !b.disabled;
+  }, t, { timeout: 120000 });
+}
+lap("all scores in, before the lock");
+const memos = await page.locator(".entries li.e-seal").count();
+for (const label of ["Public", "Organizer", "Reviewer 1", "Reviewer 2"]) {
+  await page.getByRole("button", { name: new RegExp(`^${label}`) }).first().click(); await page.waitForTimeout(500);
+  const rows = await page.locator(".dossier .scores tbody tr").evaluateAll((trs) => trs.map((tr) => [...tr.querySelectorAll("td")].some((td) => /^\d+$/.test(td.textContent.trim())) ? (tr.classList.contains("own") ? "own" : "plain") : "hidden"));
+  console.log(`before lock, ${label}: ${rows.filter((r) => r === "own").length} own score rows visible, ${rows.filter((r) => r === "plain").length} other scores visible, ${rows.filter((r) => r === "hidden").length} hidden`);
+}
+console.log(`${memos} seal transactions on the ledger`);
+await shot("1d-sealed");
 await page.getByRole("button", { name: "Play to the end" }).click();
 await page.locator(".playbar").filter({ hasText: "The round is complete" }).waitFor({ timeout: 400000 }).catch(async (e) => { console.log(await page.locator(".toast").allInnerTexts()); await shot("x-stuck"); throw e; });
 lap("round complete");
