@@ -813,7 +813,7 @@ function render() {
   const app = $("#app")!;
   const body = S.route.name === "round" ? roundPage() : S.route.name === "rehearse" ? rehearsePage(S.route.id === "tender" ? "tender" : "hiring") : S.route.name === "new" ? newPage() : home();
   const had = document.querySelector(".modal, .drawer.open");
-  app.innerHTML = `${header()}${body}<footer class="foot">Testnet only (qorechain-diana) · ML-KEM-1024 via QoreSeal · ML-DSA-87 via QoreSign · <a href="https://github.com/emer-eth/blind-until-scored" target="_blank" rel="noreferrer">source</a></footer>`;
+  app.innerHTML = `${header()}${body}<footer class="foot">Testnet only (qorechain-diana) · ML-KEM-1024 via QoreSeal · ML-DSA-87 via QoreSign · <a href="https://github.com/emer-eth/blind-panel" target="_blank" rel="noreferrer">source</a></footer>`;
   if (!had) (document.querySelector('.modal [data-autofocus], .drawer.open [data-autofocus]') as HTMLElement | null)?.focus({ preventScroll: true });
 }
 

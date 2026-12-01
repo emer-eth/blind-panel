@@ -9,6 +9,7 @@ Built for **Build Before Q-Day**, category **Encrypted Apps**. Testnet only (`qo
 The project started as *Blind Until Scored*. On-chain identifiers keep that name (`blind-until-scored`, the `bus1` memos and the signed key-binding message), so every existing round still verifies.
 
 - Live: https://blind-until-scored.vercel.app
+- Code: https://github.com/emer-eth/blind-panel
 - Rehearse a full round in about 90 seconds, with no wallet: open the site and press **Rehearse a round**.
 - Soundcheck (tests a real QoreX wallet): `/soundcheck.html`
 
