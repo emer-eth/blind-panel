@@ -151,6 +151,8 @@ async function run(label: string, fn: () => Promise<any>, okText?: string) {
 }
 
 const draft = (k: string, fallback = "") => S.drafts[k] ?? fallback;
+/** Slider fill that lines up with the 16px thumb. */
+const fillPct = (v: string | number) => `calc(8px + (100% - 16px) * ${((Number(v) - 1) / 9).toFixed(3)})`;
 
 function nextCue(R: Round) {
   const c = cast();
@@ -272,11 +274,12 @@ function glyph(seed: string, cls = "glyph") {
 
 function header() {
   return `<header class="top">
-    <a class="mark" href="#/" aria-label="Blind Until Scored, home"><span class="word">Blind</span><span class="redact" aria-hidden="true">Until</span><span class="sr">Until</span><span class="word">Scored</span></a>
+    <a class="mark" href="#/" aria-label="Blind Until Scored, home"><svg width="20" height="20" viewBox="0 0 18 18" fill="none" aria-hidden="true"><circle cx="9" cy="9" r="7.25" stroke="currentColor" stroke-width="1.5"/><path d="M9 1.75a7.25 7.25 0 0 1 0 14.5z" fill="currentColor"/></svg><span>Blind Until Scored</span></a>
     <nav class="nav">
       <a href="#/rehearse/hiring">Rehearse</a>
       <a href="#/new">New round</a>
       <a href="/soundcheck.html">Soundcheck</a>
+      <span class="net">diana testnet</span>
       ${S.qorex ? `<span class="who-pill" title="${esc(S.qorex)}"><i></i>${short(S.qorex)}</span>` : `<button class="btn ghost sm" data-act="qorex">Connect QoreX</button>`}
     </nav>
   </header>`;
@@ -287,7 +290,7 @@ function home() {
     <section class="hero">
       <div class="hero-copy">
         <p class="eyebrow">Post-quantum blind review · QoreChain testnet</p>
-        <h1>Judge the work.<br><em>Then</em> meet the person.</h1>
+        <h1>Judge the work.<br><em>Meet the person after.</em></h1>
         <p class="lede">Every application is sealed in two envelopes with ML-KEM-1024. The panel can open the work. Names, schools and past employers stay sealed until every score is locked on chain, and the block order proves it.</p>
         <div class="cta">
           <a class="btn ink" href="#/rehearse/hiring">Rehearse a hiring round</a>
@@ -423,7 +426,8 @@ function stages(R: Round) {
     ...(R.sealedScores ? [{ k: "results", label: "Scores revealed", h: R.results?.height }] : []),
     { k: "unveil", label: "Unveiled", h: R.stage === "unveiled" ? Math.max(...R.candidates.map((c) => c.unveil!.entry.height)) : undefined },
   ];
-  return `<ol class="stages" aria-label="Round stages">${st.map((s) => `<li class="${s.h ? "done" : ""} ${s.k === "lock" ? "lock" : ""}"><span>${esc(s.label)}</span><small>${s.h ? `block ${s.h}` : "—"}</small></li>`).join("")}</ol>`;
+  const cur = st.findIndex((s) => !s.h);
+  return `<ol class="stages" aria-label="Round stages">${st.map((s, i) => `<li class="${s.h ? "done" : i === cur ? "current" : ""} ${s.k === "lock" ? "lock" : ""}" ${i === cur ? 'aria-current="step"' : ""}><span>${esc(s.label)}</span><small>${s.h ? `block ${s.h}` : "—"}</small></li>`).join("")}</ol>`;
 }
 
 function viewerBar(R: Round) {
@@ -563,10 +567,11 @@ function rehearsalBar(R: Round) {
   </div>`;
 }
 
-function bars(seed: string, n: number) {
-  let h = 0;
-  for (const ch of seed) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
-  return Array.from({ length: n }, (_, i) => `<span class="bar" style="width:${45 + ((h >>> (i * 5)) % 50)}%"></span>`).join("");
+/** The veil shows the real sealed bytes, blurred: there is something here, and nobody can read it. */
+function bars(sealed: string, n: number) {
+  const raw = String(sealed).replace(/[^0-9A-Za-z]/g, "");
+  const text = raw.length > 900 ? raw.slice(raw.length / 3, raw.length / 3 + 900) : raw.repeat(Math.ceil(120 * n / Math.max(raw.length, 1)));
+  return `<span class="cipher" aria-hidden="true">${esc(text.slice(0, 120 * n * 3))}</span>`;
 }
 
 function dossier(R: Round, cIdx: number) {
@@ -612,17 +617,17 @@ function dossier(R: Round, cIdx: number) {
   const scoreForm = canScore ? `<div class="score-form">
     ${R.criteria.map((cr, i) => {
       const k = `sc-${c.n}-${i}`, v = draft(k, String(mine?.values[i] ?? 7));
-      return `<label class="slider"><span>${esc(cr.name)} <small>${cr.weight}%</small></span><input type="range" min="1" max="10" step="1" data-draft="${k}" value="${esc(v)}"><output>${esc(v)}</output></label>`;
+      return `<label class="slider"><span>${esc(cr.name)} <small>${cr.weight}%</small></span><input type="range" min="1" max="10" step="1" data-draft="${k}" value="${esc(v)}" style="--fill:${fillPct(v)}" aria-valuetext="${esc(v)} out of 10"><output>${esc(v)}</output></label>`;
     }).join("")}
     <button class="btn ink sm" data-act="score" data-n="${c.n}" ${S.busy ? "disabled" : ""}>${R.sealedScores ? (mine ? "Seal a new score" : "Seal and send score") : mine ? "Sign a new score" : "Sign and send score"}</button>${R.sealedScores ? `<p class="fine">Sealed: the chain gets a commitment. Nobody sees your score until you reveal it after the lock.</p>` : ""}
   </div>${recuseBox}` : "";
 
-  return `<article class="dossier ${who ? "revealed" : ""}" aria-label="${esc(w.applicant)} ${c.n}">
+  return `<article class="dossier ${who ? "revealed" : ""}" style="--hue:${parseInt(String(c.doc.commit).slice(0, 4), 16) % 360}" aria-label="${esc(w.applicant)} ${c.n}">
     <header class="d-head">
       <div><p class="d-n">${esc(w.applicant)} <b>#${c.n}</b></p><p class="d-meta">applied at ${txLink(c.entry.hash, `block ${c.entry.height}`)}${c.entry.pq ? ` · <span class="pq">ML-DSA</span>` : ""}</p></div>
       ${scoresFinal(R) && t.total != null ? `<div class="rank"><span>${ranked === 1 ? "1st" : ranked === 2 ? "2nd" : ranked === 3 ? "3rd" : `${ranked}th`}</span><b>${t.total.toFixed(1)}</b><small>of 100</small></div>` : t.count ? `<div class="rank pending"><b>${t.total!.toFixed(1)}</b><small>${t.count}/${revs.length - c.recused.size} scores</small></div>` : ""}
     </header>
-    <section class="env"><p class="env-k">Envelope 1 · ${esc(w.work)}</p>${workHtml}</section>
+    <section class="env work"><p class="env-k">Envelope 1 · ${esc(w.work)}</p>${workHtml}</section>
     <section class="env who"><p class="env-k">Envelope 2 · ${esc(w.who)}</p>${whoHtml}</section>
     <section class="scores"><table><thead><tr><th></th>${R.criteria.map((cr) => `<th scope="col" title="${esc(cr.name)}">${esc(cr.name.split(" ")[0])}</th>`).join("")}<th>/100</th><th></th></tr></thead><tbody>${scoreRows}</tbody></table>${scoreForm}</section>
   </article>`;
@@ -713,7 +718,7 @@ document.addEventListener("input", (ev) => {
   const k = t.dataset.draft;
   if (!k) return;
   S.drafts[k] = t.value;
-  if (t.type === "range") { const o = t.parentElement?.querySelector("output"); if (o) o.textContent = t.value; }
+  if (t.type === "range") { const o = t.parentElement?.querySelector("output"); if (o) o.textContent = t.value; t.style.setProperty("--fill", fillPct(t.value)); }
   if (k.startsWith("ap-")) {
     if (S.leakAck) { S.leakAck = false; const b = document.querySelector<HTMLElement>('[data-act="apply"]'); if (b) b.textContent = "Seal both and apply"; }
     refreshApply();
