@@ -294,65 +294,74 @@ function header() {
   </header>`;
 }
 
+const ORDER: [string, string, string][] = [
+  ["Round opened", "The organizer opens the round", "Questions, word limits, weights and the panel are fixed in one signed transaction. Nothing about them can change once applications arrive."],
+  ["Panel keys bound", "Reviewers bind their sealing keys", "Each reviewer makes an ML-KEM-1024 key in their browser and signs it to their account with ML-DSA-87. Applications open only after every key is bound."],
+  ["Applications sealed", "Applicants seal two envelopes", "The work goes to every panel key. Who they are stays sealed to themselves, with a SHA-256 hash on chain so the name can't be swapped later."],
+  ["Scores sealed", "Reviewers score the work, sealed", "Each score goes on chain as a signed commitment. Nobody can see it, the organizer included, so no reviewer can follow another."],
+  ["Lock", "The organizer locks the scores", "One transaction ends scoring for good. Everything after this block has to match what was sealed before it."],
+  ["Results published", "Scores revealed, results published", "Reviewers open their scores and each must match its commitment. The ranking is final while every name is still sealed."],
+  ["Identities unveiled", "Applicants unveil to the panel", "Each applicant re-seals who they are to the panel. It must match the hash from the day they applied, and it must land after the results block."],
+];
+
 function home() {
   return `<main class="home">
     <section class="hero">
       <div class="hero-copy">
-        <p class="eyebrow">Post-quantum blind review · QoreChain testnet</p>
+        <p class="eyebrow">Post-quantum blind review on QoreChain</p>
         <h1>Judge the work.<br><em>Meet the person after.</em></h1>
-        <p class="lede">Every application is sealed in two envelopes with ML-KEM-1024. The panel can open the work. Names, schools and past employers stay sealed until every score is locked on chain, and the block order proves it.</p>
+        <p class="lede">Every application is sealed in two envelopes. Reviewers read the work, score it blind, and lock the scores on chain. Names open only after that block, and anyone can check the order.</p>
         <div class="cta">
-          <a class="btn ink" href="#/rehearse/hiring">Rehearse a hiring round</a>
-          <a class="btn ghost" href="#/rehearse/tender">Rehearse a two-envelope tender</a>
+          <a class="btn ink" href="#/rehearse/hiring">Rehearse a round</a>
+          <button class="btn ghost" data-act="to-audit">Audit a round</button>
         </div>
-        <p class="fine">Rehearsals use five test wallets made in your browser and funded by a testnet faucet. No wallet needed. With QoreX on testnet you can <a href="#/new">run a real round</a>.</p>
+        <p class="fine">Rehearsals run on the real testnet with five test wallets made in your browser. No wallet needed. With QoreX on testnet you can <a href="#/new">open a real round</a>.</p>
       </div>
       <div class="specimen" aria-hidden="true">
         <div class="sheet">
-          <p class="sheet-k">Applicant #2 · sample</p>
-          <div class="sheet-sec"><b>The work</b><p>Go, Postgres, Kafka. Built idempotent payment APIs. Take-home 20/20 with a note on trade-offs.</p></div>
+          <p class="sheet-k">Applicant 2 · Backend engineer, payments · sample</p>
+          <div class="sheet-sec"><b>Describe a system you built or scaled</b><p>A card-payments API that went from 40 to 900 requests a second. The first thing to break was retries: duplicate charges under load. I added idempotency keys at the edge…</p></div>
           <div class="sheet-sec who"><b>Who they are</b>
-            <p><span class="ink-line">Ada Mensah</span></p><p><span class="ink-line">Self-taught · 12-person fintech</span></p><p><span class="ink-line">ada@example.com</span></p>
+            <p><span class="ink-line">Ada Mensah · sample</span></p><p><span class="ink-line">Self-taught · previously at Lumen Pay</span></p>
           </div>
-          <div class="stamp">Scores locked<br><small>block 11 081 204</small></div>
+          <div class="stamp">Results published<br><small>names open after this block</small></div>
         </div>
       </div>
     </section>
 
-    <section class="audit">
-      <label for="audit-id">Audit any round</label>
-      <div class="audit-row"><input id="audit-id" data-draft="audit" placeholder="round id, e.g. 9f2c41ab" value="${esc(draft("audit"))}" autocomplete="off" spellcheck="false"><button class="btn ghost" data-act="audit">Open</button></div>
-      <p class="fine">Anyone can read a round's ledger and check its order. Only the panel can read the work.</p>
+    <section class="order">
+      <div class="sec-head"><h2>The order is the proof.</h2><p class="lede">Seven steps, each in its own block. An identity that opens before the results block fails the audit, in public.</p></div>
+      <ol class="order-list">${ORDER.map(([k, t, b], i) => `<li class="${k === "Lock" ? "lock" : ""}"><span class="o-n mono">${i + 1}</span><div><p class="o-k">${esc(k)}</p><p class="o-t">${esc(t)}</p><p class="o-b">${esc(b)}</p></div></li>`).join("")}</ol>
     </section>
 
-    <section class="how">
-      <h2>How the order is proven</h2>
-      <ol class="steps">
-        <li><b>The panel binds keys.</b> Each reviewer makes an ML-KEM-1024 key in their browser and signs it to their account with ML-DSA-87. The chain checks the signature.</li>
-        <li><b>Applicants seal two envelopes.</b> The work, to every panel key. Who they are, to themselves only, with a SHA-256 commitment so it can't be swapped later.</li>
-        <li><b>Reviewers score the work, sealed.</b> Each score goes on chain as a commitment, signed with ML-DSA-87 (hybrid). Nobody, the organizer included, sees a score until the lock, so no reviewer can follow another.</li>
-        <li><b>Lock, reveal, then unveil.</b> The organizer locks. Reviewers reveal their scores, each checked against its commitment, and the results are published. Only after that block does each applicant re-seal their identity to the panel, which checks it against the commitment.</li>
-      </ol>
+    <section class="envs">
+      <div class="sec-head"><h2>Two envelopes, one application.</h2><p class="lede">Keys are made in the browser and never leave it. QoreX only signs.</p></div>
+      <div class="env-cards">
+        <div class="env-card paper"><p class="ec-k">Envelope 1</p><h3>The work</h3><p>Answers to the round's fixed questions, sealed with ML-KEM-1024 to every panel key.</p><p class="ec-when"><span>Opens for the panel</span><b>At once</b></p></div>
+        <div class="env-card"><p class="ec-k">Envelope 2</p><h3>Who they are</h3><p>Name, school, past employers. Sealed to the applicant alone, with a SHA-256 hash on chain so it can't be swapped later.</p><p class="ec-when"><span>Opens for the panel</span><b>After the results block</b></p></div>
+      </div>
     </section>
 
     <section class="guard">
-      <h2>Sealed names aren't enough</h2>
-      <p class="lede">A sharp reviewer can still spot someone from a link, a named employer or a familiar project. So the app guards the patterns too.</p>
+      <div class="sec-head"><h2>A seal can't hide a giveaway. These can.</h2><p class="lede">A sharp reviewer can still spot someone from a link, an employer or a familiar project.</p></div>
       <div class="use-grid three">
-        <div><b>Same questions for everyone</b><p>Organizers set the questions, word limits and fixed choices. Answers compare like for like and carry fewer personal fingerprints.</p></div>
-        <div><b>A leak check before sealing</b><p>The page checks the answers against the applicant's own envelope 2: their name, school, employer, contacts, plus links and handles. It runs in the browser, before anything is sealed.</p></div>
-        <div><b>"I think I know who this is"</b><p>A reviewer who recognises someone steps aside on chain. Their score for that applicant doesn't count, and the recusal is part of the public record.</p></div>
+        <div><b>Leak check before sealing</b><p>Answers are checked against the applicant's own envelope 2, plus links and handles. In the browser, before anything is sealed.</p><p class="g-demo">A card-payments API at <mark>Lumen Pay</mark> that went from 40 to 900 requests a second.</p></div>
+        <div><b>Same questions for everyone</b><p>Fixed questions, word limits and choices. Answers compare like for like and carry fewer fingerprints.</p></div>
+        <div><b>"I recognise this applicant"</b><p>A reviewer who knows someone steps aside on chain. Their score for that applicant doesn't count, and the record shows it.</p></div>
       </div>
     </section>
 
     <section class="uses">
-      <h2>Where order matters</h2>
-      <div class="use-grid">
-        <div><b>Hiring</b><p>Screen on skills, not school or surname.</p></div>
-        <div><b>Two-envelope tenders</b><p>Score the technical bid before the price and the company are known.</p></div>
-        <div><b>Grants and auditions</b><p>The proposal, or the performance, first. The name after.</p></div>
-        <div><b>Exam marking</b><p>Scripts marked anonymously, with proof the marks came first.</p></div>
+      <div class="sec-head"><h2>Wherever order matters.</h2></div>
+      <div class="use-table" role="table" aria-label="Where it applies">
+        <div class="ut-row ut-h" role="row"><span role="columnheader"></span><span role="columnheader">Scored first</span><span role="columnheader">Opens after the results</span><span role="columnheader"></span></div>
+        ${([["Hiring", "Skills, system answers, the take-home", "Name, school, past employers", "#/rehearse/hiring"], ["Tenders", "The technical proposal", "Bidder, price and terms", "#/rehearse/tender"], ["Grants", "The problem and the plan", "Team, organisation, past funding", ""], ["Exams", "The script", "Student, class and school", ""]] as const).map(([n, a, b, href]) => `<div class="ut-row" role="row"><b role="cell">${n}</b><span role="cell">${a}</span><span role="cell">${b}</span><span role="cell">${href ? `<a class="btn quiet sm" href="${href}">Rehearse</a>` : `<a class="btn quiet sm" href="#/new">Open a round</a>`}</span></div>`).join("")}
       </div>
+    </section>
+
+    <section class="audit" id="audit">
+      <div><label for="audit-id">Check any round's order.</label><p class="fine">Anyone can read a round's ledger and rerun every check. Only the panel can read the work.</p></div>
+      <div class="audit-row"><input id="audit-id" data-draft="audit" placeholder="Round id, e.g. 9f2c41ab" value="${esc(draft("audit"))}" autocomplete="off" spellcheck="false"><button class="btn ink" data-act="audit">Open audit</button></div>
     </section>
   </main>`;
 }
@@ -863,6 +872,7 @@ document.addEventListener("click", async (ev) => {
       catch (e) { S.toast = { kind: "bad", text: friendly(e) }; }
       render(); break;
     case "audit": goAudit(); break;
+    case "to-audit": document.getElementById("audit")?.scrollIntoView({ behavior: "smooth", block: "center" }); (document.getElementById("audit-id") as HTMLInputElement | null)?.focus({ preventScroll: true }); break;
     case "rehearse": rehearse(el.dataset.mode === "tender" ? "tender" : "hiring"); break;
     case "new-mode": S.drafts["new-mode"] = el.dataset.mode!; S.questions = null; for (const k of Object.keys(S.drafts)) if (/^new-(title|brief|c\d|w\d)$/.test(k)) delete S.drafts[k]; render(); break;
     case "open-round": {
