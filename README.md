@@ -1,0 +1,118 @@
+# Blind Until Scored
+
+**Judge the work. Then meet the person.**
+
+Blind Until Scored runs blind reviews on QoreChain with post-quantum cryptography. Every application is sealed in two envelopes with ML-KEM-1024. The panel can open the work. Names, schools and past employers stay sealed until every score is locked on chain, and the block order proves it.
+
+Built for **Build Before Q-Day**, category **Encrypted Apps**. Testnet only (`qorechain-diana`).
+
+- Live: https://blind-until-scored.vercel.app
+- Rehearse a full round in about 90 seconds, with no wallet: open the site and press **Rehearse a hiring round**.
+- Soundcheck (tests a real QoreX wallet): `/soundcheck.html`
+
+## Why order matters
+
+Blind review only works if nobody peeks early. Today that rests on trust: someone holds the CVs and promises not to look. Here the order is a fact anyone can check:
+
+| Use | Envelope 1 (opened by the panel) | Envelope 2 (opened after the lock) |
+|---|---|---|
+| Hiring | Skills, experience, work sample | Name, contact, school, past employers |
+| Two-envelope tender | Technical proposal | Company and price |
+| Grants, auditions, exam marking | The proposal, performance or script | Who made it |
+
+## How it works
+
+1. **The organizer opens a round.** The round's title, criteria, weights and panel go in a document; a transaction carries its hash.
+2. **The panel binds keys.** Each reviewer makes an ML-KEM-1024 key in the browser and signs a message naming it with their account's **ML-DSA-87 hybrid** signature. Anyone can check the binding with the chain (`verifyMessageWithChain`, `requirePq: true`). Where the wallet allows it, the same key is also put in the chain's **KEM key registry** (`MsgRegisterKEMKey`) and the app shows that the two match.
+3. **Applicants seal two envelopes.** The work is sealed to every panel key. Who they are is sealed to their own key, with a SHA-256 commitment of the exact bytes, so it can't be swapped later. The application records a fingerprint of the panel keys it was sealed to.
+4. **Reviewers score the work.** Each score is a hybrid-signed (secp256k1 + ML-DSA-87) transaction.
+5. **The organizer locks.** The lock transaction carries the hash of the score table it froze. Scores after it don't count.
+6. **Applicants unveil.** After the lock, each applicant opens their own identity envelope and re-seals it to the panel. Reviewers check it against the commitment.
+
+The page folds the round's transactions in block order and shows what they prove:
+
+- Panel keys bound at block *k*, before the first application at *a*.
+- All *n* counted scores signed before the lock at block *L*.
+- Every identity opened after block *L*.
+- Each reviewer's binding verified on chain (and matching the KEM registry where present).
+
+### On chain
+
+A round is a mailbox address derived from its id (`bech32("qor", sha256("blind-until-scored/round/<id>")[0:20])`); nobody holds its key. Every step is a 1 uqor `MsgSend` to it with a memo:
+
+```
+bus1 open   <round> <sha256 of round document>
+bus1 key    <round> <sha256 of key binding>
+bus1 apply  <round> <sha256 of application>
+bus1 score  <round> <applicant #> <1–10 per criterion>
+bus1 lock   <round> <sha256 of the frozen score table>
+bus1 unveil <round> <applicant #> <sha256 of unveil envelope>
+```
+
+Anyone can rebuild a round from `GET /cosmos/tx/v1beta1/txs?query=transfer.recipient='<mailbox>'`. The rules (who may do what, and when) are applied by every reader in the same way; anything out of turn shows as "ignored" with the reason.
+
+### Off chain
+
+Memos hold 256 characters and a sealed envelope is a few KB, so envelopes and bindings are stored by SHA-256 (Vercel Blob in production, files in development). The store is untrusted: every reader re-hashes what it gets and drops anything that doesn't match the hash on chain.
+
+### Keys
+
+QoreX signs and broadcasts but doesn't decrypt for websites, and it keeps `MsgRegisterKEMKey` to its own screens. The Soundcheck page confirmed both against a real wallet. So sealing keys are made and kept in the browser (with a backup file) and bound to the account by the ML-DSA-87 signature. Rehearsal wallets, which sign in the page, also publish their key in the registry.
+
+## Post-quantum pieces
+
+| What | Algorithm | Kit |
+|---|---|---|
+| Sealing envelopes (`mlkem` mode, multi-recipient) | ML-KEM-1024 | `@qorechain/qoreseal` |
+| Binding a sealing key to an account | ML-DSA-87 hybrid message signature, verified by the chain | `@qorechain/qoresign` |
+| Every round transaction | secp256k1 + ML-DSA-87 hybrid (PQC extension) | QoreX, or `@qorechain/qoresign` for rehearsal wallets |
+| Registering account and recipient keys | `MsgRegisterPQCKey`, `MsgRegisterKEMKey` | `@qorechain/qoresign`, `@qorechain/qoreseal` |
+
+## Rehearsal mode
+
+Judges shouldn't need two wallets to see a blind review, so a rehearsal makes five test wallets in the browser (organizer, two reviewers, two applicants). A small faucet function sends each 0.3 testnet QOR. Each wallet then registers its ML-DSA-87 key, and the reviewers register ML-KEM-1024 keys. You can play each cue by hand, switching who you're seeing the round as, or press **Play to the end**. Every step is a real testnet transaction. The applicants' names are labelled samples.
+
+## Run it
+
+```bash
+npm install
+npm run dev            # http://localhost:5199 (the API routes run inside Vite)
+node e2e/rehearsal.mjs # a whole round in a headless browser, on testnet
+```
+
+The dev faucet reads `.keys/faucet.json` (git-ignored). `node spike/faucet.mjs` makes and funds it from `.keys/dev.json`.
+
+| Path | What it is |
+|---|---|
+| `web/src/app/round.ts` | Ledger reader, round rules, order checks |
+| `web/src/app/flows.ts` | Open, bind, apply, score, lock, unveil; reading what a viewer may read |
+| `web/src/app/actors.ts` | QoreX and rehearsal signers, sealing keys, the cast |
+| `lib/tx.mjs` | Hybrid-signed transactions (browser and server) |
+| `lib/server.mjs`, `api/` | Document store and test faucet |
+| `web/src/soundcheck.ts` | Wallet capability test |
+| `spike/` | The first offline and testnet checks |
+
+## Testnet addresses
+
+| Address | Role |
+|---|---|
+| `qor1scrmvgk9zacatfyt7wqssmyr0sy4ld5xw0zwfx` | Builder's dev wallet: spikes, funded the faucet |
+| `qor19s6j2m6egg9cplxy2up5m9vtw6x837k8yxluv7` | Rehearsal faucet |
+| `qor129cqzwcpv9llrzdwp96nl3qs00j9d9x82hxd5e` | Spike reviewer A |
+| `qor14cyu6hnmqwasvsmuqst3sza6fpzamjclk3j0ec` | Spike reviewer B |
+
+Each round's mailbox address is shown on its page.
+
+## Limits, honestly
+
+- A score is public once it's sent. Reviewers can see each other's scores before the lock; sealed scoring would be the next step.
+- An applicant's account address is visible on chain. Use a fresh account per round for full anonymity.
+- An applicant could tell a reviewer who they are off chain. The system proves the panel *couldn't* open identities early, not that nobody spoke.
+- If an applicant loses their sealing key (and its backup), they can't unveil.
+- Rehearsal wallets live in browser storage and hold test QOR only.
+
+## Credits
+
+Built on QoreChain's kits: `@qorechain/qoreseal` (ML-KEM-1024 envelopes, KEM registry), `@qorechain/qoresign` (hybrid ML-DSA-87 signing and chain verification), `@qorechain/pqc`, and the QoreX wallet. Transaction types from `cosmjs-types`. How AI was used: [AI_USAGE.md](AI_USAGE.md).
+
+MIT licence.
