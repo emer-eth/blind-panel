@@ -38,6 +38,7 @@ function roleOf(R: Round | null, addr: string): { key: string; label: string; ki
   const m = castMember(addr);
   if (!R) return { key: "visitor", label: m?.label ?? "Visitor", kind: "visitor" };
   const w = WORDS[R.mode];
+  if (m?.role === "candidate") m.label = `${w.applicant} ${m.preset}`;
   const ri = R.panel.indexOf(addr), c = R.candidates.find((x) => x.address === addr);
   if (addr && addr === R.organizer && ri < 0) return { key: "org", label: m?.label ?? "Organizer", kind: "organizer" };
   if (ri >= 0) return { key: `r${ri}`, label: m?.label ?? `Reviewer ${ri + 1}${addr === R.organizer ? " · organizer" : ""}`, kind: "reviewer" };
@@ -45,6 +46,8 @@ function roleOf(R: Round | null, addr: string): { key: string; label: string; ki
   if (m?.role === "candidate") return { key: m.preset ?? "c", label: m.label, kind: "candidate" };
   return { key: "visitor", label: addr ? short(addr) : "Visitor", kind: "visitor" };
 }
+/** Cast labels follow the round's wording ("Bidder A" in a tender). */
+const castLabel = (R: Round, m: CastMember) => (m.role === "candidate" ? `${WORDS[R.mode].applicant} ${m.preset}` : m.label);
 const isRehearsal = (R: Round | null) => !!R?.organizer && !!castMember(R.organizer);
 
 function actorFor(addr: string): Actor | null {
@@ -126,7 +129,7 @@ function nextCue(R: Round) {
   if (!R.lock) {
     for (const a of applicants) if (!R.candidates.some((x) => x.address === a.address)) {
       const p = APPLICANTS[R.mode][a.preset!];
-      return { who: a, text: `${a.label} seals two envelopes and applies`, act: () => apply(rehearsalActor(a), R, p.work, p.who) };
+      return { who: a, text: `${castLabel(R, a)} seals two envelopes and applies`, act: () => apply(rehearsalActor(a), R, p.work, p.who) };
     }
     for (const [ri, r] of reviewers.entries()) for (const cand of R.candidates) if (!cand.scores.has(r.address)) {
       const a = applicants.find((x) => x.address === cand.address);
@@ -137,7 +140,7 @@ function nextCue(R: Round) {
   }
   for (const cand of R.candidates) if (!cand.unveil) {
     const a = applicants.find((x) => x.address === cand.address);
-    if (a) return { who: a, text: `${a.label} unveils to the panel`, act: () => unveil(rehearsalActor(a), R, cand.n) };
+    if (a) return { who: a, text: `${castLabel(R, a)} unveils to the panel`, act: () => unveil(rehearsalActor(a), R, cand.n) };
   }
   return null;
 }
@@ -462,7 +465,7 @@ function dossier(R: Round, cIdx: number) {
   const revs = R.panel;
   const scoreRows = revs.map((r, ri) => {
     const s = c.scores.get(r);
-    return `<tr><th scope="row">${esc(castMember(r)?.label ?? `Reviewer ${ri + 1}`)}</th>${R.criteria.map((_, i) => `<td>${s ? s.values[i] : "·"}</td>`).join("")}<td class="tot">${s ? weighted(R.criteria, s.values).toFixed(0) : "—"}</td><td>${s ? `${s.entry.pq ? `<span class="pq" title="Hybrid ML-DSA-87 signature">ML-DSA</span>` : ""}${txLink(s.entry.hash, `#${s.entry.height}`)}` : ""}</td></tr>`;
+    return `<tr><th scope="row">${esc(roleOf(R, r).label)}</th>${R.criteria.map((_, i) => `<td>${s ? s.values[i] : "·"}</td>`).join("")}<td class="tot">${s ? weighted(R.criteria, s.values).toFixed(0) : "—"}</td><td>${s ? `${s.entry.pq ? `<span class="pq" title="Hybrid ML-DSA-87 signature">ML-DSA</span>` : ""}${txLink(s.entry.hash, `#${s.entry.height}`)}` : ""}</td></tr>`;
   }).join("");
 
   const canScore = me.kind === "reviewer" && !R.lock && !!work && !!actorFor(S.viewer);
