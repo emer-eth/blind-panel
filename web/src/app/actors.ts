@@ -91,14 +91,22 @@ export async function connectQorex(): Promise<string> {
   await q.enable(CHAIN_ID);
   return (await q.getKey(CHAIN_ID)).bech32Address;
 }
+/** The wallet lifecycle of the action in flight, so the page can say "Confirm in QoreX", then "Submitted". */
+type Phase = "wallet" | "pending";
+let phaseCb: ((p: Phase) => void) | null = null;
+export const onPhase = (f: (p: Phase) => void) => { phaseCb = f; };
+const phase = (p: Phase) => phaseCb?.(p);
+
 export function qorexActor(address: string): Actor {
   const q = () => { const n = qx(); if (!n) throw new Error("QoreX went away. Reload the page."); return n; };
   return {
     address, via: "qorex",
-    signText: (data) => q().signArbitrary(CHAIN_ID, address, data),
+    signText: (data) => { phase("wallet"); return q().signArbitrary(CHAIN_ID, address, data); },
     async post(roundId, memo) {
+      phase("wallet");
       const res = await q().signAndBroadcast({ chainId: CHAIN_ID, messages: [msgSend(address, mailbox(roundId), 1)], memo, gasLimit: 400_000 });
       if (res.code !== 0) throw new Error(`the chain refused it (code ${res.code})`);
+      phase("pending");
       return { txHash: res.txHash, height: await waitForTx(res.txHash) };
     },
   };

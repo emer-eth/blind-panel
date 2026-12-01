@@ -1,6 +1,6 @@
 import "./style.css";
 import {
-  backupFile, backupText, cast, castMember, castOrNew, connectQorex, friendly, local, prepareCastMember, qorexActor, rehearsalActor, restoreFile, restoreText, sealKeys,
+  backupFile, backupText, cast, onPhase, castMember, castOrNew, connectQorex, friendly, local, prepareCastMember, qorexActor, rehearsalActor, restoreFile, restoreText, sealKeys,
   type Actor, type CastMember,
 } from "./actors";
 import { apply, checkKey, envelopeInfo, lock, openRound, publishKey, publishResults, readMySeal, readWho, readWork, recuse, reveal, score, unrevealed, unveil, type KeyCheck } from "./flows";
@@ -29,6 +29,13 @@ const S = {
   leakAck: false,
   confirmRecuse: 0,
   confirmResults: false,
+  /** The booth: which applicant is open, whether the ledger drawer is out, scores being changed before the lock. */
+  sel: 0,
+  drawer: false,
+  rescore: new Set<number>(),
+  holding: false,
+  /** Wallet lifecycle for the action in flight: "wallet" (waiting on QoreX), "pending" (sent, waiting for a block). */
+  phase: "" as "" | "wallet" | "pending",
   setup: [] as { text: string; state: "wait" | "busy" | "done" | "fail"; note?: string }[],
 };
 
@@ -98,7 +105,7 @@ async function load(force = false) {
     softRender();
   } finally { loading = false; }
 }
-setInterval(() => { if (!document.hidden && !S.busy) load(); }, 5000);
+setInterval(() => { if (!document.hidden && !S.busy && !S.holding) load(); }, 5000);
 
 // ---------- closing time ----------
 const isClosed = (R: Round) => !!R.closesAt && Date.now() > R.closesAt;
@@ -137,18 +144,20 @@ function softRender() {
 // ---------- actions ----------
 async function run(label: string, fn: () => Promise<any>, okText?: string) {
   if (S.busy) return;
-  S.busy = label; S.toast = null; render();
+  S.busy = label; S.toast = null; S.phase = ""; render();
   try {
     const r = await fn();
     S.toast = { kind: "ok", text: `${okText ?? "Done"}${r?.height ? ` · block ${r.height}` : ""}` };
     S.busy = "";
     await load(true);
   } catch (e) {
-    S.toast = { kind: "bad", text: friendly(e) };
+    S.toast = { kind: "bad", text: (S.phase as string) === "wallet" ? `Not sent: ${friendly(e)} Nothing went on chain.` : friendly(e) };
     S.busy = "";
   }
+  S.phase = "";
   render();
 }
+onPhase((p) => { if (S.busy) { S.phase = p; render(); } });
 
 const draft = (k: string, fallback = "") => S.drafts[k] ?? fallback;
 /** Slider fill that lines up with the 16px thumb. */
@@ -210,7 +219,7 @@ async function playAll() {
 }
 
 function setViewer(addr: string) {
-  if (addr !== S.viewer && !S.busy) { S.toast = null; S.leakAck = false; S.confirmRecuse = 0; S.confirmResults = false; for (const k of Object.keys(S.drafts)) if (k.startsWith("ap-") || k.startsWith("sc-")) delete S.drafts[k]; }
+  if (addr !== S.viewer && !S.busy) { S.toast = null; S.leakAck = false; S.confirmRecuse = 0; S.confirmResults = false; S.sel = 0; S.rescore.clear(); for (const k of Object.keys(S.drafts)) if (k.startsWith("ap-") || k.startsWith("sc-")) delete S.drafts[k]; }
   S.viewer = addr;
   if (S.route.id) local.set(`bus:viewer:${S.route.id}`, addr);
   render();
@@ -411,7 +420,11 @@ function newPage() {
 }
 
 function toast() {
-  if (S.busy) return `<p class="toast busy" role="status"><span class="spin"></span>${esc(S.busy)}…</p>`;
+  if (S.busy) {
+    const [t, b] = S.phase === "wallet" ? ["Confirm in QoreX", "Approve it in your wallet. Nothing is sent until you do."]
+      : S.phase === "pending" ? ["Submitted", "Waiting for the next block on qorechain-diana."] : [`${S.busy}…`, ""];
+    return `<p class="toast busy" role="status"><span class="spin"></span><span><b>${esc(t)}</b>${b ? `<br><span class="t-sub">${esc(b)}</span>` : ""}${S.phase ? `<br><span class="t-sub">${esc(S.busy)}</span>` : ""}</span></p>`;
+  }
   if (S.toast) return `<p class="toast ${S.toast.kind}" role="status">${esc(S.toast.text)}</p>`;
   return "";
 }
@@ -460,7 +473,7 @@ function cuePanel(R: Round) {
       lines.push(R.sealedScores
         ? `<p>${R.candidates.length} ${esc(w.applicants.toLowerCase())}, ${got} of ${want} sealed scores in. You can't see them either. Locking ends scoring for good; then the panel reveals.</p>`
         : `<p>${R.candidates.length} ${esc(w.applicants.toLowerCase())}, ${got} of ${want} scores in. Locking ends scoring for good; after it, ${esc(w.applicants.toLowerCase())} can unveil.</p>`);
-      lines.push(`<div class="row">${btn("lock", "Lock the scores", R.candidates.length ? "" : "disabled")}<button class="btn ghost sm" data-act="copy-link">Copy invite link</button></div>`);
+      lines.push(`<div class="row"><button class="btn danger hold" data-hold="lock" ${S.busy || !a || !R.candidates.length ? "disabled" : ""}><span class="hold-fill" aria-hidden="true"></span><span class="hold-l">Hold to lock the scores</span></button><button class="btn ghost sm" data-act="copy-link">Copy invite link</button></div><p class="fine">Locking is for good. Press and hold, or hold Space. Let go early to cancel.</p>`);
     } else if (R.sealedScores && !R.results) {
       const seals = R.candidates.flatMap((c) => [...c.sealed.values()]), open = seals.filter((x) => x.reveal).length, all = open === seals.length;
       lines.push(`<p>Locked at block ${R.lock.height}. ${open} of ${seals.length} sealed scores revealed. Publishing the results closes the reveal; after it, ${esc(w.applicants.toLowerCase())} can unveil.</p>`);
@@ -501,7 +514,7 @@ function cuePanel(R: Round) {
     else lines.push(`<p>You're not in this round.</p>`);
   }
   if (S.viewer && !a && me.kind !== "visitor") lines.push(`<p class="fine">Connect QoreX as this account to act.</p>`);
-  return `<section class="cue-panel" aria-label="Your part">${lines.join("")}${toast()}</section>`;
+  return lines.length ? `<section class="cue-panel" aria-label="Your part">${lines.join("")}</section>` : "";
 }
 
 /** A rehearsal applicant's form starts filled in, with one deliberate giveaway for the leak check to catch. */
@@ -609,28 +622,102 @@ function dossier(R: Round, cIdx: number) {
     return `<tr><th scope="row">${esc(roleOf(R, r).label)}</th>${R.criteria.map((_, i) => `<td>${s ? s.values[i] : "·"}</td>`).join("")}<td class="tot">${s ? weighted(R.criteria, s.values).toFixed(0) : "—"}</td><td>${s ? `${s.entry.pq ? `<span class="pq" title="Hybrid ML-DSA-87 signature">ML-DSA</span>` : ""}${txLink(s.entry.hash, `#${s.entry.height}`)}` : ""}</td></tr>`;
   }).join("");
 
+  const name = who && who.via === "unveil" ? who.who.name : `${w.applicant} #${c.n}`;
   const canScore = me.kind === "reviewer" && !R.lock && !!work && !!actorFor(S.viewer) && !c.recused.has(S.viewer);
   const mine = R.sealedScores ? readMySeal(R, c.n, S.viewer) : c.scores.get(S.viewer);
-  const recuseBox = !canScore ? "" : S.confirmRecuse === c.n
-    ? `<div class="recuse confirm"><p>This goes on the record: you recognised ${esc(w.applicant.toLowerCase())} #${c.n}. ${mine ? "Your score for them will be withdrawn, and you" : "You"} won't be able to score them.</p><div class="row"><button class="btn ink sm" data-act="recuse-yes" data-n="${c.n}" ${S.busy ? "disabled" : ""}>Yes, step aside</button><button class="btn ghost sm" data-act="recuse-no">Cancel</button></div></div>`
-    : `<div class="recuse"><button class="link-btn" data-act="recuse" data-n="${c.n}">I think I know who this is</button></div>`;
+  const recuseBox = !canScore ? "" : `<div class="recuse"><button class="link-btn" data-act="recuse" data-n="${c.n}" ${S.busy ? "disabled" : ""}>I think I know who this is</button></div>`;
   const scoreForm = canScore ? `<div class="score-form">
     ${R.criteria.map((cr, i) => {
       const k = `sc-${c.n}-${i}`, v = draft(k, String(mine?.values[i] ?? 7));
-      return `<label class="slider"><span>${esc(cr.name)} <small>${cr.weight}%</small></span><input type="range" min="1" max="10" step="1" data-draft="${k}" value="${esc(v)}" style="--fill:${fillPct(v)}" aria-valuetext="${esc(v)} out of 10"><output>${esc(v)}</output></label>`;
+      return `<label class="slider"><span>${esc(cr.name)} <small>${cr.weight}%</small></span><input type="range" min="1" max="10" step="1" data-w="${cr.weight}" data-draft="${k}" value="${esc(v)}" style="--fill:${fillPct(v)}" aria-valuetext="${esc(v)} out of 10"><output>${esc(v)}</output></label>`;
     }).join("")}
-    <button class="btn ink sm" data-act="score" data-n="${c.n}" ${S.busy ? "disabled" : ""}>${R.sealedScores ? (mine ? "Seal a new score" : "Seal and send score") : mine ? "Sign a new score" : "Sign and send score"}</button>${R.sealedScores ? `<p class="fine">Sealed: the chain gets a commitment. Nobody sees your score until you reveal it after the lock.</p>` : ""}
+    <div class="wrow"><span>Weighted</span><span><output class="wtotal" data-wtotal>${weighted(R.criteria, R.criteria.map((_, i) => Number(draft(`sc-${c.n}-${i}`, String(mine?.values[i] ?? 7))))).toFixed(0)}</output> <small>/ 100</small></span></div>
+    <button class="btn ink lg" data-act="score" data-n="${c.n}" ${S.busy ? "disabled" : ""}>${S.busy ? `<span class="spin"></span>` : ""}${R.sealedScores ? (mine ? "Seal a new score" : "Seal score") : mine ? "Sign a new score" : "Sign and send score"}</button>
   </div>${recuseBox}` : "";
 
-  return `<article class="dossier ${who ? "revealed" : ""}" style="--hue:${parseInt(String(c.doc.commit).slice(0, 4), 16) % 360}" aria-label="${esc(w.applicant)} ${c.n}">
+  const others = R.candidates.filter((x) => x.n !== c.n);
+  const next = R.candidates.find((x) => x.n > c.n) ?? others[0];
+  const isRev = me.kind === "reviewer";
+  const mySeal = c.sealed.get(S.viewer), myRec = c.recused.get(S.viewer);
+  let state = "";
+  if (isRev && myRec) state = `<div class="pstate"><p class="ps-t">You stepped aside</p><p>Recorded at block <span class="mono">${myRec.height}</span>. Your score for ${esc(name)} doesn't count, and the recusal is part of the public record.</p></div>`;
+  else if (isRev && R.sealedScores && mySeal && (!S.rescore.has(c.n) || R.lock)) {
+    const own = readMySeal(R, c.n, S.viewer);
+    state = `<div class="pstate done">
+      <div class="ps-head"><span class="ok-dot" aria-hidden="true"></span><div><p class="ps-t">${mySeal.reveal ? `Revealed at block <span class="mono">${mySeal.reveal.height}</span>` : `Sealed at block <span class="mono">${mySeal.entry.height}</span>`}</p><p>${mySeal.reveal ? "It matched the commitment you sealed before the lock." : "The chain holds a commitment, not your score. It must match when you reveal after the lock."}</p></div></div>
+      <div class="commit"><span><small>Commitment</small><span class="mono">${mySeal.commit.slice(0, 4)}…${mySeal.commit.slice(-4)}</span></span></div>
+      ${own ? `<dl class="own-rows">${R.criteria.map((cr, i) => `<dt>${esc(cr.name)}</dt><dd class="mono">${own.values[i]}</dd>`).join("")}<dt class="sum">Weighted</dt><dd class="mono sum">${weighted(R.criteria, own.values).toFixed(0)}</dd></dl>` : ""}
+      <div class="ps-actions">${!R.lock && work ? `<button class="btn ghost" data-act="rescore" data-n="${c.n}">Change score before the lock</button>` : ""}${next ? `<button class="btn quiet sm" data-act="pick" data-n="${next.n}">Next ${esc(w.applicant.toLowerCase())} <span class="kbd">J</span></button>` : ""}</div>
+    </div>`;
+  } else if (canScore) state = scoreForm + recuseBox;
+
+  const panelTitle = isRev ? "Your score" : "Scores";
+  const panelSub = R.sealedScores
+    ? isRev ? (R.lock ? "Revealed after the lock, checked against your commitment." : "Private until you reveal it, after the lock.") : (R.lock ? "Revealed after the lock, each checked against its commitment." : "Sealed until the lock. Nobody sees them, the organizer included.")
+    : "Each score is a signed transaction.";
+  const rank = scoresFinal(R) && t.total != null ? `<div class="rank"><span>${ranked === 1 ? "1st" : ranked === 2 ? "2nd" : ranked === 3 ? "3rd" : `${ranked}th`}</span><b>${t.total.toFixed(1)}</b><small>of 100</small></div>` : t.count ? `<div class="rank pending"><b>${t.total!.toFixed(1)}</b><small>${t.count}/${revs.length - c.recused.size} scores</small></div>` : "";
+
+  const article = `<article class="dossier ${who ? "revealed" : ""}" style="--hue:${hueOf(c)}" aria-label="${esc(w.applicant)} ${c.n}">
     <header class="d-head">
-      <div><p class="d-n">${esc(w.applicant)} <b>#${c.n}</b></p><p class="d-meta">applied at ${txLink(c.entry.hash, `block ${c.entry.height}`)}${c.entry.pq ? ` · <span class="pq">ML-DSA</span>` : ""}</p></div>
-      ${scoresFinal(R) && t.total != null ? `<div class="rank"><span>${ranked === 1 ? "1st" : ranked === 2 ? "2nd" : ranked === 3 ? "3rd" : `${ranked}th`}</span><b>${t.total.toFixed(1)}</b><small>of 100</small></div>` : t.count ? `<div class="rank pending"><b>${t.total!.toFixed(1)}</b><small>${t.count}/${revs.length - c.recused.size} scores</small></div>` : ""}
+      <div><h2 class="d-n">${who && who.via === "unveil" ? `<span class="hue-dot" aria-hidden="true"></span>${esc(name)}` : `${esc(w.applicant)} <b>#${c.n}</b>`}</h2><p class="d-meta">applied at ${txLink(c.entry.hash, `block ${c.entry.height}`)}${c.entry.pq ? ` · <span class="verified">✓ signature verified</span>` : ""}</p></div>
+      ${rank}
     </header>
-    <section class="env work"><p class="env-k">Envelope 1 · ${esc(w.work)}</p>${workHtml}</section>
+    <section class="env work"><p class="env-k">Envelope 1 · ${esc(w.work)}</p>${workHtml}${work ? `<p class="same-q">Every ${esc(w.applicant.toLowerCase())} answered the same questions, in the same order, under the same limits.</p>` : ""}</section>
     <section class="env who"><p class="env-k">Envelope 2 · ${esc(w.who)}</p>${whoHtml}</section>
-    <section class="scores"><table><thead><tr><th></th>${R.criteria.map((cr) => `<th scope="col" title="${esc(cr.name)}">${esc(cr.name.split(" ")[0])}</th>`).join("")}<th>/100</th><th></th></tr></thead><tbody>${scoreRows}</tbody></table>${scoreForm}</section>
   </article>`;
+  const panel = `<section class="spanel" aria-label="${panelTitle}">
+    <div class="sp-head"><h2>${panelTitle}</h2><p>${panelSub}</p></div>
+    <div class="sp-body">${state}
+      <table class="sp-table"><caption>Panel · ${esc(w.applicant)} #${c.n}</caption><thead><tr><th></th>${R.criteria.map((cr) => `<th scope="col" title="${esc(cr.name)}">${esc(cr.name.split(" ")[0])}</th>`).join("")}<th>/100</th><th></th></tr></thead><tbody>${scoreRows}</tbody></table>
+    </div>
+  </section>`;
+  return { article, panel };
+}
+
+const hueOf = (c: { doc: any }) => parseInt(String(c.doc.commit).slice(0, 4), 16) % 360;
+
+/** Which applicant the booth has open: the chosen one, else your own application, else the first. */
+function selected(R: Round) {
+  if (!R.candidates.length) return null;
+  const own = R.candidates.find((c) => c.address === S.viewer);
+  return R.candidates.find((c) => c.n === S.sel) ?? own ?? R.candidates[0];
+}
+
+function queueList(R: Round) {
+  const w = WORDS[R.mode], me = roleOf(R, S.viewer), cur = selected(R);
+  if (!R.candidates.length) return `<div class="q-empty"><b>No ${esc(w.applicants.toLowerCase())} yet</b><span>They arrive here as each one is sealed.</span></div>`;
+  return `<ol class="qlist">${R.candidates.map((c) => {
+    const who = readWho(R, c.n, S.viewer), open = who && who.via === "unveil";
+    const name = open ? who!.who.name : `${w.applicant} #${c.n}`;
+    let sub = "", todo = false, done = false;
+    if (me.kind === "reviewer") {
+      const sl = c.sealed.get(S.viewer), sc = c.scores.get(S.viewer);
+      if (c.recused.has(S.viewer)) sub = "Stepped aside";
+      else if (sl?.reveal || (!R.sealedScores && sc)) { sub = R.sealedScores ? "Revealed" : "Scored"; done = true; }
+      else if (sl) { sub = R.lock ? "Sealed · reveal it" : "Sealed"; done = true; }
+      else if (R.lock) sub = "Not scored";
+      else { sub = "To score"; todo = true; }
+    } else if (c.address === S.viewer) sub = c.unveil ? "You · unveiled" : "You";
+    else sub = c.unveil ? (open ? `Unveiled · #${c.n}` : "Unveiled to the panel") : `Sealed · block ${c.entry.height}`;
+    return `<li><button class="qi" data-act="pick" data-n="${c.n}" ${cur?.n === c.n ? 'aria-current="true"' : ""} style="--hue:${hueOf(c)}">
+      <span class="q-av ${open ? "lit" : ""}" aria-hidden="true">${open ? esc(String(name).trim().charAt(0)) : ""}</span>
+      <span class="q-tx"><span class="q-name">${esc(name)}</span><span class="q-sub ${todo ? "todo" : ""}">${esc(sub)}</span></span>
+      ${todo ? `<span class="q-ic todo" role="img" aria-label="To score"></span>` : done ? `<span class="q-ic sealed" role="img" aria-label="Sealed"></span>` : ""}
+    </button></li>`;
+  }).join("")}</ol>`;
+}
+
+function recuseModal(R: Round) {
+  if (!S.confirmRecuse) return "";
+  const w = WORDS[R.mode], c = R.candidates.find((x) => x.n === S.confirmRecuse);
+  if (!c) return "";
+  const sealed = c.sealed.has(S.viewer) || c.scores.has(S.viewer);
+  return `<div class="scrim" data-act="recuse-no"></div>
+  <div class="modal" role="alertdialog" aria-modal="true" aria-labelledby="rc-t" aria-describedby="rc-b">
+    <h2 id="rc-t">Step aside from ${esc(w.applicant)} #${c.n}?</h2>
+    <p id="rc-b">This goes on the public record at the next block. ${sealed ? "The score you sealed for them is withdrawn, and you" : "You"} won't score them again. Nobody learns who you think they are.</p>
+    <div class="row end"><button class="btn ghost" data-act="recuse-no" data-autofocus ${S.busy ? "disabled" : ""}>Keep scoring</button><button class="btn danger" data-act="recuse-yes" data-n="${c.n}" ${S.busy ? "disabled" : ""}>Step aside</button></div>
+  </div>`;
 }
 
 function docket(R: Round) {
@@ -659,18 +746,20 @@ function docket(R: Round) {
     if (!k) return `<li class="wait">◌ ${label}: checking the ML-DSA binding…</li>`;
     return `<li class="${k.ok ? "ok" : "bad"}">${k.ok ? "✓" : "✕"} ${label}: ${k.ok ? `binding verified on chain${k.type ? ` (${esc(k.type)})` : ""}${k.registry ? " · same key in the chain's KEM registry" : ""}` : esc(k.why)}</li>`;
   }).join("");
-  return `<aside class="docket" aria-label="Ledger">
-    <div class="proof">
+  const proof = `<div class="proof">
       <p class="eyebrow">What the chain proves</p>
       <ul class="checks">${checks.map((c) => `<li class="${c.ok ? "ok" : c.wait ? "wait" : "bad"}">${c.ok ? "✓" : c.wait ? "○" : "✕"} ${esc(c.text)}</li>`).join("")}${keyRows}</ul>
-    </div>
-    <p class="eyebrow">Ledger · ${R.entries.length} transaction${R.entries.length === 1 ? "" : "s"} to <span class="mono" title="${R.mailbox}">${short(R.mailbox)}</span></p>
+    </div>`;
+  const ledger = `<div class="scrim light ${S.drawer ? "" : "gone"}" data-act="ledger-close"></div>
+  <aside class="drawer ${S.drawer ? "open" : ""}" role="dialog" aria-modal="true" aria-label="Round ledger" ${S.drawer ? "" : "aria-hidden=\"true\" inert"}>
+    <div class="dr-head"><div><p class="dr-t">Ledger</p><p class="dr-s">Every step of round ${esc(R.id)}, newest first · ${R.entries.length} transaction${R.entries.length === 1 ? "" : "s"} to <span class="mono" title="${R.mailbox}">${short(R.mailbox)}</span></p></div><button class="btn quiet sm" data-act="ledger-close" aria-label="Close ledger" data-autofocus>✕</button></div>
     <ol class="entries">${[...R.entries].reverse().map((e) => `<li class="e-${e.kind} ${e.ok ? "" : "ignored"}">
       <span class="e-k">${esc(e.kind)}</span>
       <div class="e-body"><p>${what(e)}</p><p class="e-meta">block ${e.height} · ${clock(e.time)} ${e.pq ? `<span class="pq">ML-DSA</span>` : ""} ${txLink(e.hash)}</p>${!e.ok ? `<p class="e-why">Ignored: ${esc(e.why)}</p>` : e.note ? `<p class="e-why soft">${esc(e.note)}</p>` : ""}</div>
     </li>`).join("")}</ol>
-    <p class="fine">${esc(w.round)} ${R.id} · every step is a 1 uqor send to the mailbox with a memo; documents are stored by SHA-256 and re-checked on read.</p>
+    <p class="fine dr-foot">${esc(w.round)} ${R.id} · every step is a 1 uqor send to the mailbox with a memo; documents are stored by SHA-256 and re-checked on read. Anyone can check this order.</p>
   </aside>`;
+  return { proof, ledger };
 }
 
 function roundPage() {
@@ -678,6 +767,7 @@ function roundPage() {
   if (!R) return `<main class="narrow"><p class="eyebrow">Round ${esc(S.route.id)}</p>${S.roundErr ? `<p class="lede">${esc(S.roundErr)}</p>` : `<p class="lede"><span class="spin"></span> Reading the ledger…</p>`}</main>`;
   if (!R.open) return `<main class="narrow"><p class="eyebrow">Round ${esc(R.id)}</p><p class="lede">${esc(S.roundErr)}</p></main>`;
   const w = WORDS[R.mode];
+  const cur = selected(R), d = cur ? dossier(R, R.candidates.indexOf(cur)) : null, dk = docket(R);
   return `<main class="round">
     <section class="round-head">
       <p class="eyebrow">${esc(w.round)} · ${esc(R.id)} · opened at ${txLink(R.open.hash, `block ${R.open.height}`)}</p>
@@ -686,23 +776,36 @@ function roundPage() {
       <div class="crit-chips">${R.criteria.map((c) => `<span>${esc(c.name)} <b>${c.weight}</b></span>`).join("")}</div>
       ${R.closesAt ? countdown(R) : ""}
     </section>
-    ${stages(R)}
     ${rehearsalBar(R)}
-    <div class="layout">
-      <div class="col">
+    <div class="booth">
+      <nav class="queue" aria-label="${esc(w.applicants)} and round">
         ${viewerBar(R)}
+        <div class="q-block"><p class="q-k"><span>${esc(w.applicants)}</span><span class="mono">${R.candidates.length}</span></p>${queueList(R)}</div>
+        <div class="q-block"><p class="q-k"><span>Round</span></p>${stages(R)}</div>
+        <p class="q-keys"><span class="kbd">J</span><span class="kbd">K</span> move <span class="kbd">L</span> ledger</p>
+      </nav>
+      <section class="reading" aria-label="${esc(w.applicant)}">
         ${cuePanel(R)}
-        ${R.candidates.length ? `<div class="dossiers">${R.candidates.map((_, i) => dossier(R, i)).join("")}</div>` : `<p class="empty">No ${esc(w.applicants.toLowerCase())} yet.</p>`}
-      </div>
-      ${docket(R)}
+        ${d ? d.article : `<div class="r-empty"><span class="r-ic" aria-hidden="true"></span><h2>Nothing to read yet</h2><p>${R.keysReadyAt ? `${esc(w.applicants)} appear on the left as they seal.` : `Applications open once the panel has bound its keys: ${R.panel.filter((p) => R.keys.has(p)).length} of ${R.panel.length} so far.`}</p></div>`}
+      </section>
+      <aside class="side" aria-label="Scores and proof">
+        ${d ? d.panel : ""}
+        ${dk.proof}
+        <button class="btn ghost ledger-btn" data-act="ledger">Open the ledger · ${R.entries.length} transaction${R.entries.length === 1 ? "" : "s"}</button>
+      </aside>
     </div>
+    ${dk.ledger}
+    ${recuseModal(R)}
+    <div class="toast-dock" aria-live="polite">${toast()}</div>
   </main>`;
 }
 
 function render() {
   const app = $("#app")!;
   const body = S.route.name === "round" ? roundPage() : S.route.name === "rehearse" ? rehearsePage(S.route.id === "tender" ? "tender" : "hiring") : S.route.name === "new" ? newPage() : home();
+  const had = document.querySelector(".modal, .drawer.open");
   app.innerHTML = `${header()}${body}<footer class="foot">Testnet only (qorechain-diana) · ML-KEM-1024 via QoreSeal · ML-DSA-87 via QoreSign · <a href="https://github.com/emer-eth/blind-until-scored" target="_blank" rel="noreferrer">source</a></footer>`;
+  if (!had) (document.querySelector('.modal [data-autofocus], .drawer.open [data-autofocus]') as HTMLElement | null)?.focus({ preventScroll: true });
 }
 
 // ---------- events ----------
@@ -781,6 +884,10 @@ document.addEventListener("click", async (ev) => {
     case "q-add": S.questions?.push({ id: `q${Date.now()}`, prompt: "", kind: "text", limit: 100 }); render(); break;
     case "q-remove": S.questions?.splice(Number(el.dataset.i), 1); render(); break;
     case "view": setViewer(el.dataset.addr ?? ""); break;
+    case "pick": S.sel = Number(el.dataset.n); S.toast = null; render(); document.querySelector(".reading")?.scrollIntoView({ block: "start", behavior: "smooth" }); break;
+    case "ledger": S.drawer = true; render(); break;
+    case "ledger-close": S.drawer = false; render(); (document.querySelector('[data-act="ledger"]') as HTMLElement | null)?.focus(); break;
+    case "rescore": S.rescore.add(Number(el.dataset.n)); render(); break;
     case "play": playCue(); break;
     case "play-all": playAll(); break;
     case "copy-link": navigator.clipboard?.writeText(location.href).then(() => { S.toast = { kind: "ok", text: "Invite link copied." }; render(); }); break;
@@ -825,13 +932,13 @@ document.addEventListener("click", async (ev) => {
       break;
     }
     case "recuse": S.confirmRecuse = Number(el.dataset.n); render(); break;
-    case "recuse-no": S.confirmRecuse = 0; render(); break;
+    case "recuse-no": { const n = S.confirmRecuse; S.confirmRecuse = 0; render(); (document.querySelector(`[data-act="recuse"][data-n="${n}"]`) as HTMLElement | null)?.focus(); break; }
     case "recuse-yes": { const n = Number(el.dataset.n); S.confirmRecuse = 0; run(`Stepping aside for #${n}`, () => recuse(a, R, n), "Stepped aside, on the record"); break; }
     case "score": {
       const n = Number(el.dataset.n);
       const prev = R.sealedScores ? readMySeal(R, n, a.address) : R.candidates.find((c) => c.n === n)?.scores.get(a.address);
       const values = R.criteria.map((_, i) => Number(draft(`sc-${n}-${i}`, String(prev?.values[i] ?? 7))));
-      run(R.sealedScores ? `Sealing your score for #${n}` : `Signing your score for #${n}`, () => score(a, R, n, values), R.sealedScores ? "Score sealed" : "Score signed");
+      run(R.sealedScores ? `Sealing your score for #${n}` : `Signing your score for #${n}`, () => score(a, R, n, values).then((r) => { S.rescore.delete(n); return r; }), R.sealedScores ? "Score sealed" : "Score signed");
       break;
     }
     case "lock": run("Locking the scores", () => lock(a, R), "Scores locked"); break;
@@ -845,3 +952,47 @@ document.addEventListener("click", async (ev) => {
 
 window.addEventListener("hashchange", parseRoute);
 parseRoute();
+
+// ---------- booth keys, hold-to-lock, live total ----------
+document.addEventListener("keydown", (ev) => {
+  const t = ev.target as HTMLElement;
+  if (ev.key === "Escape" && (S.confirmRecuse || S.drawer)) { if (!S.busy) { S.confirmRecuse = 0; S.drawer = false; render(); } return; }
+  if (ev.metaKey || ev.ctrlKey || ev.altKey || /INPUT|TEXTAREA|SELECT/.test(t.tagName) || S.route.name !== "round" || !S.round || S.confirmRecuse) return;
+  const R = S.round, cur = selected(R);
+  if ((ev.key === "j" || ev.key === "k") && cur) {
+    const i = R.candidates.indexOf(cur) + (ev.key === "j" ? 1 : -1);
+    if (R.candidates[i]) { S.sel = R.candidates[i].n; render(); }
+  }
+  if (ev.key === "l") { S.drawer = !S.drawer; render(); }
+});
+
+let holdTimer = 0;
+function holdStart(el: HTMLElement) {
+  if ((el as HTMLButtonElement).disabled || S.holding) return;
+  S.holding = true; el.classList.add("holding");
+  el.querySelector(".hold-l")!.textContent = "Keep holding…";
+  holdTimer = window.setTimeout(() => {
+    S.holding = false; el.classList.remove("holding");
+    const R = S.round, a = actorFor(S.viewer);
+    if (R && a && el.dataset.hold === "lock") run("Locking the scores", () => lock(a, R), "Scores locked. Scoring has ended for good");
+  }, 1200);
+}
+function holdEnd() {
+  if (!S.holding) return;
+  clearTimeout(holdTimer); S.holding = false;
+  const el = document.querySelector<HTMLElement>("[data-hold].holding");
+  if (el) { el.classList.remove("holding"); el.querySelector(".hold-l")!.textContent = "Hold to lock the scores"; }
+}
+document.addEventListener("pointerdown", (ev) => { const el = (ev.target as HTMLElement).closest<HTMLElement>("[data-hold]"); if (el) { ev.preventDefault(); holdStart(el); } });
+for (const e of ["pointerup", "pointercancel", "pointerleave", "blur"]) document.addEventListener(e, holdEnd, true);
+document.addEventListener("keydown", (ev) => { const el = (ev.target as HTMLElement).closest?.<HTMLElement>("[data-hold]"); if (el && (ev.key === " " || ev.key === "Enter")) { ev.preventDefault(); if (!ev.repeat) holdStart(el); } });
+document.addEventListener("keyup", (ev) => { if (ev.key === " " || ev.key === "Enter") holdEnd(); });
+
+document.addEventListener("input", (ev) => {
+  const t = ev.target as HTMLInputElement;
+  if (t.type !== "range" || !t.dataset.w) return;
+  const form = t.closest(".score-form"), out = form?.querySelector<HTMLElement>("[data-wtotal]");
+  if (!form || !out) return;
+  const total = Array.from(form.querySelectorAll<HTMLInputElement>("input[type=range][data-w]")).reduce((s, x) => s + (Number(x.value) / 10) * Number(x.dataset.w), 0);
+  out.textContent = total.toFixed(0);
+});

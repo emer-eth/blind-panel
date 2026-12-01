@@ -10,6 +10,13 @@ const errors = [];
 page.on("pageerror", (e) => errors.push(String(e)));
 page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
 const shot = (n) => page.screenshot({ path: `e2e/shots/r-${mode}-${n}.png`, fullPage: true });
+// The booth shows one applicant at a time: visit each from the queue.
+async function eachApplicant(fn) {
+  const n = await page.locator(".qlist .qi").count();
+  const out = [];
+  for (let i = 0; i < n; i++) { await page.locator(".qlist .qi").nth(i).click(); await page.waitForTimeout(250); out.push(await fn(i)); }
+  return out;
+}
 const t0 = Date.now(), lap = (s) => console.log(`${((Date.now() - t0) / 1000).toFixed(1)}s  ${s}`);
 
 await page.goto(URL); await page.waitForSelector("h1"); await shot("0-home"); lap("home");
@@ -48,7 +55,7 @@ lap("all scores in, before the lock");
 const memos = await page.locator(".entries li.e-seal").count();
 for (const label of ["Public", "Organizer", "Reviewer 1", "Reviewer 2"]) {
   await page.getByRole("button", { name: new RegExp(`^${label}`) }).first().click(); await page.waitForTimeout(500);
-  const rows = await page.locator(".dossier .scores tbody tr").evaluateAll((trs) => trs.map((tr) => [...tr.querySelectorAll("td")].some((td) => /^\d+$/.test(td.textContent.trim())) ? (tr.classList.contains("own") ? "own" : "plain") : "hidden"));
+  const rows = (await eachApplicant(() => page.locator(".spanel tbody tr").evaluateAll((trs) => trs.map((tr) => [...tr.querySelectorAll("td")].some((td) => /^\d+$/.test(td.textContent.trim())) ? (tr.classList.contains("own") ? "own" : "plain") : "hidden")))).flat();
   console.log(`before lock, ${label}: ${rows.filter((r) => r === "own").length} own score rows visible, ${rows.filter((r) => r === "plain").length} other scores visible, ${rows.filter((r) => r === "hidden").length} hidden`);
 }
 console.log(`${memos} seal transactions on the ledger`);
@@ -58,11 +65,12 @@ await page.locator(".playbar").filter({ hasText: "The round is complete" }).wait
 lap("round complete");
 await page.waitForSelector(".checks li.ok"); await page.waitForTimeout(4000);
 console.log("checks:\n " + (await page.locator(".proof .checks li").allInnerTexts()).join("\n "));
-console.log("recusals:", (await page.locator("tr.recused").allInnerTexts()).map((t) => t.replace(/\s+/g, " ")).join(" | ") || "none");
+console.log("recusals:", (await eachApplicant(() => page.locator("tr.recused").allInnerTexts())).flat().map((t) => t.replace(/\s+/g, " ")).join(" | ") || "none");
 await shot("2-reviewer-view");
 for (const label of ["Public", "(?:Applicant|Bidder) A", "Organizer"]) {
   await page.getByRole("button", { name: new RegExp(`^${label}`) }).first().click(); await page.waitForTimeout(500);
-  const plain = await page.locator(".dossier .plain").count(), sealed = await page.locator(".dossier .sealed").count();
+  const per = await eachApplicant(async () => [await page.locator(".dossier .plain").count(), await page.locator(".dossier .sealed").count()]);
+  const plain = per.reduce((s, x) => s + x[0], 0), sealed = per.reduce((s, x) => s + x[1], 0);
   console.log(`${label}: ${plain} readable sections, ${sealed} sealed`);
   await shot(`3-${label.replace(/\W/g, "")}`);
 }
