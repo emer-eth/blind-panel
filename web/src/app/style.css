@@ -321,3 +321,4 @@ select { font: 14px var(--sans); color: var(--ink); background: var(--sheet); bo
 .switch-mode { flex-wrap: wrap; }
 @media (max-width: 980px) { .use-grid.three { grid-template-columns: 1fr; } }
 @media (max-width: 620px) { .plain.answers dd { margin-left: 0; } .leak-list li { grid-template-columns: 1fr; } .leak-list .btn { grid-row: auto; grid-column: 1; justify-self: start; } .leak-ctx { grid-column: 1; grid-row: auto; } }
+.form .switch-mode { justify-self: start; }
