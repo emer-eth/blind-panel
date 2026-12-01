@@ -253,3 +253,17 @@ td.tot { font-weight: 600; }
   .sheet { transform: none; }
 }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+
+/* ---------- closing countdown ---------- */
+.countdown { display: inline-grid; grid-template-columns: auto auto; align-items: center; gap: 2px 16px; margin-top: 18px; padding: 10px 16px; border: 1.5px solid var(--ink); border-radius: 6px; background: var(--sheet); }
+.cd-k { font: 500 11.5px var(--mono); letter-spacing: 0.12em; text-transform: uppercase; color: var(--mute); grid-column: 1 / -1; }
+.cd-v { display: flex; gap: 10px; font-variant-numeric: tabular-nums; }
+.cd-u { font: 12px var(--mono); color: var(--mute); }
+.cd-u b { font: 400 34px/1 var(--display); color: var(--ink); margin-right: 2px; }
+.cd-u.zero { display: none; }
+.cd-at { font: 12px var(--mono); color: var(--mute); }
+.countdown.open { box-shadow: 3px 3px 0 var(--stamp); }
+.countdown.shut { border-color: var(--rule); }
+.countdown.shut .cd-k { color: var(--stamp); }
+.countdown.shut .cd-v { display: none; }
+@media (max-width: 620px) { .countdown { grid-template-columns: 1fr; } .cd-u b { font-size: 28px; } }

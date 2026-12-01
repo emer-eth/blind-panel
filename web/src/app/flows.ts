@@ -10,7 +10,7 @@ const enc = (s: string) => new TextEncoder().encode(s);
 const dec = (b: Uint8Array) => new TextDecoder().decode(b);
 const purpose = (what: "work" | "who" | "unveil", id: string) => `bus/${what}/${id}`;
 
-export type RoundDraft = { title: string; mode: "hiring" | "tender"; brief: string; criteria: Criterion[]; panel: string[] };
+export type RoundDraft = { title: string; mode: "hiring" | "tender"; brief: string; criteria: Criterion[]; panel: string[]; closesAt?: string };
 
 export async function openRound(a: Actor, draft: RoundDraft) {
   const id = newRoundId();

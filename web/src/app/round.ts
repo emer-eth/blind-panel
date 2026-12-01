@@ -90,7 +90,7 @@ export type Round = {
   id: string; mailbox: string; entries: Entry[];
   doc?: any; open?: Entry; organizer?: string; panel: string[]; criteria: Criterion[]; mode: "hiring" | "tender";
   keys: Map<string, { kemPub: Uint8Array; entry: Entry; doc: any; sha: string }>;
-  keysReadyAt?: number; candidates: Candidate[]; lock?: Entry; lockDoc?: any;
+  keysReadyAt?: number; closesAt?: number; candidates: Candidate[]; lock?: Entry; lockDoc?: any;
   stage: "none" | "panel" | "applications" | "locked" | "unveiled";
 };
 
@@ -111,6 +111,8 @@ export async function foldRound(id: string, entries: Entry[]): Promise<Round> {
       if (d.organizer !== e.sender) { bad(e, "sent by someone other than the organizer it names"); continue; }
       if (!Array.isArray(d.panel) || !d.panel.length || !Array.isArray(d.criteria) || !d.criteria.length) { bad(e, "no panel or criteria"); continue; }
       R.open = e; R.doc = d; R.organizer = d.organizer; R.panel = d.panel; R.criteria = d.criteria; R.mode = d.mode === "tender" ? "tender" : "hiring";
+      const close = Date.parse(d.closesAt ?? "");
+      if (Number.isFinite(close)) R.closesAt = close;
       e.ok = true; continue;
     }
     const inPanel = R.panel.includes(e.sender);
@@ -129,6 +131,8 @@ export async function foldRound(id: string, entries: Entry[]): Promise<Round> {
       case "apply": {
         if (!R.keysReadyAt) { bad(e, "the panel hadn't published all its keys yet"); break; }
         if (R.lock) { bad(e, "after the lock"); break; }
+        // the block's own timestamp decides, so everyone reading the chain agrees
+        if (R.closesAt && Date.parse(e.time) > R.closesAt) { bad(e, "sent after the closing time"); break; }
         if (inPanel || e.sender === R.organizer) { bad(e, "the organizer and panel can't apply"); break; }
         if (R.candidates.some((c) => c.address === e.sender)) { bad(e, "this account already applied"); break; }
         if (!d || d.kind !== "apply" || d.round !== id || d.candidate !== e.sender || !d.work || !d.who || !/^[0-9a-f]{64}$/.test(d.commit ?? "")) { bad(e, "its application document doesn't match"); break; }
@@ -185,8 +189,15 @@ export function orderChecks(R: Round) {
   const scores = R.candidates.flatMap((c) => [...c.scores.values()].map((s) => s.entry.height));
   const unveils = R.candidates.filter((c) => c.unveil).map((c) => c.unveil!.entry.height);
   const firstApply = R.candidates[0]?.entry.height;
+  const lastApply = R.candidates.at(-1)?.entry;
+  // Submissions end at the closing time, or earlier if the organizer locks first.
+  const shut = !!R.closesAt && (Date.now() > R.closesAt || !!R.lock);
+  const inTime = R.candidates.every((c) => Date.parse(c.entry.time) <= R.closesAt!);
+  const n = R.candidates.length, apps = `${n} application${n === 1 ? "" : "s"}`;
+  const closing = R.closesAt ? [{ ok: shut && inTime, wait: !shut, text: shut ? `All ${apps} sealed before submissions closed${lastApply ? ` (last at block ${lastApply.height})` : ""}` : `Submissions open: ${apps} so far` }] : [];
   return [
     { ok: !!R.keysReadyAt && (!firstApply || R.keysReadyAt < firstApply), wait: !R.keysReadyAt, text: R.keysReadyAt ? `Panel keys bound at block ${R.keysReadyAt}${firstApply ? `, before the first application at ${firstApply}` : ""}` : "Panel keys not all published yet" },
+    ...closing,
     { ok: !!R.lock && scores.every((h) => h < R.lock!.height), wait: !R.lock, text: R.lock ? `All ${scores.length} counted scores signed before the lock at block ${R.lock.height}` : `${scores.length} score${scores.length === 1 ? "" : "s"} signed; not locked yet` },
     { ok: !!R.lock && unveils.length > 0 && unveils.every((h) => h > R.lock!.height), wait: !unveils.length, text: unveils.length ? `${unveils.length} of ${R.candidates.length} identities opened, all after block ${R.lock?.height}` : "No identity opened yet" },
   ];

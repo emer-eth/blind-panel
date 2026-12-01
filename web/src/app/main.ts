@@ -94,6 +94,33 @@ async function load(force = false) {
 }
 setInterval(() => { if (!document.hidden && !S.busy) load(); }, 5000);
 
+// ---------- closing time ----------
+const isClosed = (R: Round) => !!R.closesAt && Date.now() > R.closesAt;
+const fmtClose = (t: number) => new Date(t).toLocaleString([], { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+const localInput = (t: number) => { const d = new Date(t - new Date(t).getTimezoneOffset() * 60_000); return d.toISOString().slice(0, 16); };
+function left(ms: number) {
+  const s = Math.max(0, Math.floor(ms / 1000)), d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60), x = s % 60;
+  const p = (n: number) => String(n).padStart(2, "0");
+  return [[d, "d"], [h, "h"], [m, "m"], [x, "s"]].map(([n, u], i) => `<span class="cd-u ${i === 0 && !d ? "zero" : ""}"><b>${i ? p(n as number) : n}</b>${u}</span>`).join("");
+}
+/** Ticks on its own (see the interval below) so typing in a form is never interrupted by a re-render. */
+function countdown(R: Round) {
+  const open = !isClosed(R) && !R.lock;
+  return `<div class="countdown ${open ? "open" : "shut"}" data-close="${R.closesAt}" data-locked="${R.lock ? 1 : 0}">
+    <span class="cd-k">${open ? "Submissions close in" : R.lock ? "Submissions closed · scores locked" : "Submissions closed"}</span>
+    <span class="cd-v" aria-live="off">${open ? left(R.closesAt! - Date.now()) : ""}</span>
+    <span class="cd-at">${esc(fmtClose(R.closesAt!))} · judged by block time</span>
+  </div>`;
+}
+setInterval(() => {
+  const el = document.querySelector<HTMLElement>(".countdown.open");
+  if (!el) return;
+  const ms = Number(el.dataset.close) - Date.now();
+  if (ms <= 0) { softRender(); return; }
+  const v = el.querySelector(".cd-v");
+  if (v) v.innerHTML = left(ms);
+}, 1000);
+
 /** Re-render unless someone is typing; their draft is kept in S.drafts either way. */
 function softRender() {
   const a = document.activeElement;
@@ -204,7 +231,7 @@ async function rehearse(mode: Mode) {
     let id = "";
     await step(4, async () => {
       const org = c.find((m) => m.role === "organizer")!;
-      const r = await openRound(rehearsalActor(org), { ...ROUND[mode], panel: c.filter((m) => m.role === "reviewer").map((m) => m.address) });
+      const r = await openRound(rehearsalActor(org), { ...ROUND[mode], panel: c.filter((m) => m.role === "reviewer").map((m) => m.address), closesAt: new Date(Date.now() + 15 * 60_000).toISOString() });
       id = r.id;
       return `round ${id} at block ${r.height}`;
     });
@@ -323,6 +350,7 @@ function newPage() {
       <fieldset><legend>Criteria and weights (out of 100)</legend>
         ${p.criteria.map((c, i) => `<div class="crit"><input aria-label="Criterion ${i + 1}" data-draft="new-c${i}" value="${esc(draft(`new-c${i}`, c.name))}"><input aria-label="Weight ${i + 1}" type="number" min="0" max="100" data-draft="new-w${i}" value="${esc(draft(`new-w${i}`, String(c.weight)))}"></div>`).join("")}
       </fieldset>
+      <label>Submissions close<input type="datetime-local" data-draft="new-close" value="${esc(draft("new-close", localInput(Date.now() + 3 * 86_400_000)))}"></label>
       <label>Panel: one qor1 address per line<textarea rows="3" data-draft="new-panel" spellcheck="false" placeholder="qor1…">${esc(draft("new-panel", S.qorex))}</textarea></label>
       <p class="fine">You can sit on the panel yourself. Panel members can't apply.</p>
       <div class="row"><button class="btn ink" data-act="open-round" ${S.busy ? "disabled" : ""}>Open the round</button></div>
@@ -395,13 +423,15 @@ function cuePanel(R: Round) {
     if (!c) {
       if (!R.keysReadyAt) lines.push(`<p>Applications open once the panel has bound its keys (${R.panel.length - missing} of ${R.panel.length}).</p>`);
       else if (R.lock) lines.push(`<p>This round is locked. Applications are closed.</p>`);
+      else if (isClosed(R)) lines.push(`<p>Submissions closed ${esc(fmtClose(R.closesAt!))}.</p>`);
       else lines.push(applyForm(R));
     } else if (!R.lock) lines.push(`<p><b>Sealed.</b> The panel can read your work. Who you are stays sealed to you until the organizer locks the scores.</p><div class="row"><button class="btn ghost sm" data-act="backup">Download key backup</button></div>`);
     else if (!c.unveil) lines.push(`<p><b>Scores are locked at block ${R.lock.height}.</b> You can now unveil who you are to the panel.</p><div class="row">${btn("unveil", "Unveil to the panel", `data-n="${c.n}"`)}</div>`);
     else lines.push(`<p>Unveiled at block ${c.unveil.entry.height}, after the lock at ${R.lock.height}.</p>`);
   }
   if (S.viewer && me.kind === "visitor" && !isRehearsal(R)) {
-    if (R.keysReadyAt && !R.lock) lines.push(applyForm(R));
+    if (R.keysReadyAt && !R.lock && !isClosed(R)) lines.push(applyForm(R));
+    else if (isClosed(R) && !R.lock) lines.push(`<p>Submissions closed ${esc(fmtClose(R.closesAt!))}. The panel is scoring.</p>`);
     else lines.push(`<p>You're not in this round.</p>`);
   }
   if (S.viewer && !a && me.kind !== "visitor") lines.push(`<p class="fine">Connect QoreX as this account to act.</p>`);
@@ -536,6 +566,7 @@ function roundPage() {
       <h1 class="h-page">${esc(R.doc.title)}</h1>
       <p class="lede">${esc(R.doc.brief)}</p>
       <div class="crit-chips">${R.criteria.map((c) => `<span>${esc(c.name)} <b>${c.weight}</b></span>`).join("")}</div>
+      ${R.closesAt ? countdown(R) : ""}
     </section>
     ${stages(R)}
     ${rehearsalBar(R)}
@@ -601,8 +632,10 @@ document.addEventListener("click", async (ev) => {
       const criteria = p.criteria.map((c, i) => ({ name: draft(`new-c${i}`, c.name).trim() || c.name, weight: Math.max(0, Math.min(100, Number(draft(`new-w${i}`, String(c.weight))) || 0)) }));
       if (!panel.length || panel.some((x) => !/^qor1[0-9a-z]{38,58}$/.test(x))) { S.toast = { kind: "bad", text: "Each panel line must be a qor1 address." }; render(); break; }
       if (criteria.reduce((s, c) => s + c.weight, 0) !== 100) { S.toast = { kind: "bad", text: "The weights must add up to 100." }; render(); break; }
+      const close = new Date(draft("new-close", localInput(Date.now() + 3 * 86_400_000))).getTime();
+      if (!Number.isFinite(close) || close < Date.now() + 5 * 60_000) { S.toast = { kind: "bad", text: "Set the closing time at least 5 minutes from now." }; render(); break; }
       let id = "";
-      await run("Opening the round in QoreX", async () => { const r = await openRound(qorexActor(S.qorex), { mode, title: draft("new-title", p.title).trim(), brief: draft("new-brief", p.brief).trim(), criteria, panel }); id = r.id; return r; }, "Round opened");
+      await run("Opening the round in QoreX", async () => { const r = await openRound(qorexActor(S.qorex), { mode, title: draft("new-title", p.title).trim(), brief: draft("new-brief", p.brief).trim(), criteria, panel, closesAt: new Date(close).toISOString() }); id = r.id; return r; }, "Round opened");
       if (id) { local.set(`bus:viewer:${id}`, S.qorex); location.hash = `#/r/${id}`; }
       break;
     }

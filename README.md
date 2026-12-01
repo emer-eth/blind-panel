@@ -22,7 +22,7 @@ Blind review only works if nobody peeks early. Today that rests on trust: someon
 
 ## How it works
 
-1. **The organizer opens a round.** The round's title, criteria, weights and panel go in a document; a transaction carries its hash.
+1. **The organizer opens a round.** The round's title, criteria, weights, panel and closing time go in a document; a transaction carries its hash. The page counts down to the close, and any application whose block timestamp is after it is ignored.
 2. **The panel binds keys.** Each reviewer makes an ML-KEM-1024 key in the browser and signs a message naming it with their account's **ML-DSA-87 hybrid** signature. Anyone can check the binding with the chain (`verifyMessageWithChain`, `requirePq: true`). Where the wallet allows it, the same key is also put in the chain's **KEM key registry** (`MsgRegisterKEMKey`) and the app shows that the two match.
 3. **Applicants seal two envelopes.** The work is sealed to every panel key. Who they are is sealed to their own key, with a SHA-256 commitment of the exact bytes, so it can't be swapped later. The application records a fingerprint of the panel keys it was sealed to.
 4. **Reviewers score the work.** Each score is a hybrid-signed (secp256k1 + ML-DSA-87) transaction.
@@ -32,6 +32,7 @@ Blind review only works if nobody peeks early. Today that rests on trust: someon
 The page folds the round's transactions in block order and shows what they prove:
 
 - Panel keys bound at block *k*, before the first application at *a*.
+- All applications sealed before submissions closed (the closing time, or the lock if it came first).
 - All *n* counted scores signed before the lock at block *L*.
 - Every identity opened after block *L*.
 - Each reviewer's binding verified on chain (and matching the KEM registry where present).
