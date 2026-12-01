@@ -41,11 +41,11 @@ await page.waitForSelector(".checks li.ok"); await page.waitForTimeout(4000);
 console.log("checks:\n " + (await page.locator(".proof .checks li").allInnerTexts()).join("\n "));
 console.log("recusals:", (await page.locator("tr.recused").allInnerTexts()).map((t) => t.replace(/\s+/g, " ")).join(" | ") || "none");
 await shot("2-reviewer-view");
-for (const label of ["Public", "Applicant A", "Organizer"]) {
+for (const label of ["Public", "(?:Applicant|Bidder) A", "Organizer"]) {
   await page.getByRole("button", { name: new RegExp(`^${label}`) }).first().click(); await page.waitForTimeout(500);
   const plain = await page.locator(".dossier .plain").count(), sealed = await page.locator(".dossier .sealed").count();
   console.log(`${label}: ${plain} readable sections, ${sealed} sealed`);
-  await shot(`3-${label.replace(/\s/g, "")}`);
+  await shot(`3-${label.replace(/\W/g, "")}`);
 }
 await page.setViewportSize({ width: 390, height: 844 }); await page.waitForTimeout(300); await shot("4-phone");
 console.log(errors.length ? `page errors:\n${errors.join("\n")}` : "no page errors");

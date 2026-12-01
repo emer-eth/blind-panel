@@ -10,17 +10,23 @@ const COMMON = new Set(("the and for with from into over under after before abou
   "january february march april may june july august september october november december").split(" "));
 
 /** Words and phrases from the identity envelope worth looking for in the work. */
-export function identityTerms(who: Record<string, string>): { term: string; field: string }[] {
+export function identityTerms(who: Record<string, string>): { term: string; field: string; exact: boolean }[] {
   const out = new Map<string, string>();
   const add = (t: string, field: string) => {
     const s = t.trim().replace(/\s*\(sample\)\s*$/i, "");
     if (s.length >= 3 && !COMMON.has(s.toLowerCase()) && !/^[\d\s.,€$£%+–-]+$/.test(s)) out.set(s, field);
+  };
+  /** "Small Wheels Co-op" also yields "Small Wheels" and "Wheels Co-op". */
+  const phrases = (p: string, field: string) => {
+    const w = p.split(/\s+/);
+    for (let i = 0; i < w.length; i++) for (let j = i + 2; j <= w.length; j++) add(w.slice(i, j).join(" "), field);
   };
   for (const [field, raw] of Object.entries(who)) {
     const v = (raw ?? "").trim();
     if (!v) continue;
     if (field === "name") {
       add(v, "your name");
+      phrases(v.replace(/\(sample\)/i, "").trim(), "your name");
       for (const part of v.replace(/\(sample\)/i, "").split(/\s+/)) add(part, "your name");
     } else if (field === "contact") {
       add(v, "your contact");
@@ -30,11 +36,14 @@ export function identityTerms(who: Record<string, string>): { term: string; fiel
       // Proper names in free text: runs of capitalised words, e.g. "Lumen Pay", "Carrow University".
       for (const m of v.matchAll(/\b[A-Z][\w'&-]+(?:\s+(?:of|de|la|&)?\s*[A-Z][\w'&-]+)*/g)) {
         add(m[0], "your background");
+        phrases(m[0], "your background");
         for (const w of m[0].split(/\s+/)) if (w.length >= 4) add(w, "your background");
       }
     }
   }
-  return [...out].map(([term, field]) => ({ term, field }));
+  // A single capitalised word ("Small", "Lumen") only counts when it's capitalised in the answer too,
+  // so "a small team" doesn't trip on a company called Small Wheels.
+  return [...out].map(([term, field]) => ({ term, field, exact: !/[\s@.]/.test(term) && /^[A-Z]/.test(term) }));
 }
 
 const PATTERNS: { kind: Leak["kind"]; re: RegExp; why: string }[] = [
@@ -63,8 +72,8 @@ export function findLeaks(answers: Record<string, string>, who: Record<string, s
       }
     }
     // Longest terms first, so "Lumen Pay" wins over "Lumen".
-    for (const { term, field } of terms.sort((a, b) => b.term.length - a.term.length)) {
-      const re = new RegExp(`(?<![\\w])${term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w])`, "gi");
+    for (const { term, field, exact } of terms.sort((a, b) => b.term.length - a.term.length)) {
+      const re = new RegExp(`(?<![\\w])${term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w])`, exact ? "g" : "gi");
       for (const m of text.matchAll(re)) push({ q, kind: "identity", match: m[0], start: m.index!, end: m.index! + m[0].length, why: `matches ${field}` });
     }
   }
