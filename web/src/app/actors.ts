@@ -35,20 +35,35 @@ export function sealKeysOrNew(address: string): SealKeyPair {
   local.set(`bus:seed:${address}`, toHex(k.seed));
   return k;
 }
-export function backupFile(address: string) {
+export function backupText(address: string): string | null {
   const k = sealKeys(address);
-  if (!k) return;
-  const blob = new Blob([JSON.stringify({ app: "blind-until-scored", network: CHAIN_ID, account: address, kind: "qoreseal-seed", seedHex: toHex(k.seed), note: "Anyone with this file can open what is sealed to you. Keep it offline." }, null, 2)], { type: "application/json" });
-  const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(blob), download: `sealing-key-${address.slice(-6)}.json` });
-  a.click(); URL.revokeObjectURL(a.href);
+  if (!k) return null;
+  return JSON.stringify({ app: "blind-until-scored", network: CHAIN_ID, account: address, kind: "qoreseal-seed", seedHex: toHex(k.seed), note: "Anyone with this backup can open what is sealed to you. Keep it private; never paste it into a chat." }, null, 2);
+}
+/** Saves the backup as a file. In-app wallet browsers often ignore downloads, so try the share sheet first. */
+export async function backupFile(address: string): Promise<"shared" | "downloaded" | "none"> {
+  const text = backupText(address);
+  if (!text) return "none";
+  const name = `sealing-key-${address.slice(-6)}.json`;
+  const file = new File([text], name, { type: "application/json" });
+  const nav = navigator as any;
+  if (nav.canShare?.({ files: [file] })) {
+    try { await nav.share({ files: [file], title: "Sealing key backup" }); return "shared"; }
+    catch (e: any) { if (e?.name === "AbortError") return "none"; }
+  }
+  const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(file), download: name });
+  a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  return "downloaded";
+}
+export function restoreText(t: string): string {
+  let j: any;
+  try { j = JSON.parse(t.trim()); } catch { throw new Error("that isn't a sealing-key backup"); }
+  if (j.kind !== "qoreseal-seed" || !/^[0-9a-f]{64}$/.test(j.seedHex ?? "") || !j.account) throw new Error("that isn't a sealing-key backup");
+  local.set(`bus:seed:${j.account}`, j.seedHex);
+  return j.account as string;
 }
 export function restoreFile(file: File): Promise<string> {
-  return file.text().then((t) => {
-    const j = JSON.parse(t);
-    if (j.kind !== "qoreseal-seed" || !/^[0-9a-f]{64}$/.test(j.seedHex ?? "") || !j.account) throw new Error("that isn't a sealing-key backup");
-    local.set(`bus:seed:${j.account}`, j.seedHex);
-    return j.account as string;
-  });
+  return file.text().then(restoreText);
 }
 
 // ---------- QoreX ----------

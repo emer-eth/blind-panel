@@ -1,9 +1,10 @@
 import "./style.css";
 import {
-  backupFile, cast, castMember, castOrNew, connectQorex, friendly, local, prepareCastMember, qorexActor, rehearsalActor, restoreFile, sealKeys,
+  backupFile, backupText, cast, castMember, castOrNew, connectQorex, friendly, local, prepareCastMember, qorexActor, rehearsalActor, restoreFile, restoreText, sealKeys,
   type Actor, type CastMember,
 } from "./actors";
 import { apply, checkKey, envelopeInfo, lock, openRound, publishKey, readWho, readWork, recuse, score, unveil, type KeyCheck } from "./flows";
+import { toHex } from "@qorechain/qoreseal";
 import { findLeaks, redact, words, type Leak } from "./leaks";
 import { APPLICANTS, MODES, TEMPLATE, WORDS, type Mode, type Question } from "./presets";
 import { fetchLedger, foldRound, orderChecks, totals, weighted, type Entry, type Round } from "./round";
@@ -451,13 +452,15 @@ function cuePanel(R: Round) {
     } else lines.push(`<p>Locked at block ${R.lock.height}. ${R.candidates.filter((c) => c.unveil).length} of ${R.candidates.length} unveiled.</p>`);
   }
   if (S.viewer && me.kind === "reviewer") {
-    const k = R.keys.get(S.viewer), here = !!sealKeys(S.viewer);
+    const k = R.keys.get(S.viewer), mine = sealKeys(S.viewer);
+    // "Here" means this browser holds the very key that was bound, not just some key for this account.
+    const here = !!mine && (!k || toHex(mine.mlkemPublicKey) === toHex(k.kemPub)), wrong = !!mine && !!k && !here;
     if (!k) {
       lines.push(`<p><b>Bind your sealing key.</b> A new ML-KEM-1024 key is made in this browser and signed to your account with ML-DSA-87. ${esc(w.applicants)} seal their work to it.</p><div class="row">${btn("publish-key", here ? "Sign and publish my key" : "Make, sign and publish my key")}</div>`);
     } else if (!here) {
-      lines.push(`<p class="warn-text">Your bound key isn't in this browser. Restore your sealing-key backup to read the work.</p><label class="btn ghost sm file">Restore backup<input type="file" accept="application/json" data-act="restore" hidden></label>`);
+      lines.push(`<p class="warn-text">${wrong ? "The sealing key in this browser isn't the one you bound to this round, so it can't open the work." : "Your bound key isn't in this browser."} Restore your sealing-key backup to read the work.</p><div class="row"><label class="btn ghost sm file">Restore from file<input type="file" accept="application/json" data-act="restore" hidden></label></div><label class="paste-backup">Or paste the backup text<textarea rows="3" data-draft="restore-text" spellcheck="false" autocomplete="off"></textarea></label><div class="row"><button class="btn ghost sm" data-act="restore-text">Restore pasted backup</button></div>`);
     } else {
-      lines.push(`<p>Your key is bound${R.keysReadyAt ? "" : `; waiting for ${missing} more`}. ${R.lock ? "Scoring is closed." : R.candidates.length ? "Score each application below." : `No ${esc(w.applicants.toLowerCase())} yet.`}</p><div class="row"><button class="btn ghost sm" data-act="backup">Download key backup</button></div>`);
+      lines.push(`<p>Your key is bound${R.keysReadyAt ? "" : `; waiting for ${missing} more`}. ${R.lock ? "Scoring is closed." : R.candidates.length ? "Score each application below." : `No ${esc(w.applicants.toLowerCase())} yet.`}</p><div class="row"><button class="btn ghost sm" data-act="backup">Download key backup</button><button class="btn ghost sm" data-act="backup-copy">Copy backup</button></div>`);
     }
   }
   if (S.viewer && me.kind === "candidate") {
@@ -467,7 +470,7 @@ function cuePanel(R: Round) {
       else if (R.lock) lines.push(`<p>This round is locked. Applications are closed.</p>`);
       else if (isClosed(R)) lines.push(`<p>Submissions closed ${esc(fmtClose(R.closesAt!))}.</p>`);
       else lines.push(applyForm(R));
-    } else if (!R.lock) lines.push(`<p><b>Sealed.</b> The panel can read your work. Who you are stays sealed to you until the organizer locks the scores.</p><div class="row"><button class="btn ghost sm" data-act="backup">Download key backup</button></div>`);
+    } else if (!R.lock) lines.push(`<p><b>Sealed.</b> The panel can read your work. Who you are stays sealed to you until the organizer locks the scores.</p><div class="row"><button class="btn ghost sm" data-act="backup">Download key backup</button><button class="btn ghost sm" data-act="backup-copy">Copy backup</button></div>`);
     else if (!c.unveil) lines.push(`<p><b>Scores are locked at block ${R.lock.height}.</b> You can now unveil who you are to the panel.</p><div class="row">${btn("unveil", "Unveil to the panel", `data-n="${c.n}"`)}</div>`);
     else lines.push(`<p>Unveiled at block ${c.unveil.entry.height}, after the lock at ${R.lock.height}.</p>`);
   }
@@ -702,7 +705,7 @@ document.addEventListener("change", async (ev) => {
     render(); return;
   }
   if (t.dataset.act === "restore" && t.files?.[0]) {
-    try { const acct = await restoreFile(t.files[0]); S.toast = { kind: "ok", text: `Restored the key for ${short(acct)}.` }; }
+    try { const acct = await restoreFile(t.files[0]); S.toast = { kind: "ok", text: `Loaded a backup for ${short(acct)}.` }; }
     catch (e) { S.toast = { kind: "bad", text: friendly(e) }; }
     render();
   }
@@ -749,7 +752,20 @@ document.addEventListener("click", async (ev) => {
     case "play": playCue(); break;
     case "play-all": playAll(); break;
     case "copy-link": navigator.clipboard?.writeText(location.href).then(() => { S.toast = { kind: "ok", text: "Invite link copied." }; render(); }); break;
-    case "backup": backupFile(S.viewer); break;
+    case "backup": backupFile(S.viewer).then((r) => { if (r !== "none") { S.toast = { kind: "ok", text: r === "shared" ? "Backup shared. Keep that file private." : "If no file appeared (some wallet browsers block downloads), use Copy backup instead." }; render(); } }); break;
+    case "backup-copy": {
+      const text = backupText(S.viewer);
+      if (!text) break;
+      navigator.clipboard?.writeText(text)
+        .then(() => { S.toast = { kind: "ok", text: "Backup copied. Paste it somewhere private, like a password manager or a note only you can see. Never paste it into a chat: anyone with it can read what's sealed to you." }; })
+        .catch(() => { S.toast = { kind: "bad", text: "This browser wouldn't copy. Try Download key backup." }; })
+        .finally(render);
+      break;
+    }
+    case "restore-text":
+      try { const acct = restoreText(S.drafts["restore-text"] ?? ""); S.drafts["restore-text"] = ""; S.toast = { kind: "ok", text: `Loaded a backup for ${short(acct)}.` }; }
+      catch (e) { S.toast = { kind: "bad", text: friendly(e) }; }
+      render(); break;
   }
   if (!R) return;
   const a = actorFor(S.viewer);
