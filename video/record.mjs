@@ -214,10 +214,10 @@ await page.keyboard.press("Escape"); await wait(400);
 
 // same protocol, any panel: click through the templates in the app
 await cap("Any panel", "That was a hackathon. The protocol is the same for any panel; a template only sets the questions and the words.");
-await page.evaluate(() => { location.hash = "#/new"; }); await page.waitForSelector('[data-act="new-mode"]'); await wait(900);
-for (const m of ["grant", "tender", "hiring", "exam", "hackathon"]) {
-  await click(page.locator(`[data-act="new-mode"][data-mode="${m}"]`), 450);
-  await wait(1300);
+await page.evaluate(() => { location.hash = "#/rehearse/hackathon"; }); await page.waitForSelector(".tpl-peek"); await wait(1400);
+for (const m of ["grant", "tender", "hiring", "exam"]) {
+  await click(page.locator(`.switch-mode a[href="#/rehearse/${m}"]`), 450);
+  await page.waitForSelector(".tpl-peek"); await wait(1900);
 }
 await cap("Any panel", "Grants, tenders, hiring, exams, or your own questions. Every one runs a full rehearsal on testnet.", 2400);
 await ov("caption", null);

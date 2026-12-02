@@ -578,3 +578,13 @@ tr.sealed-row.own td:last-child { color: var(--tx3); font: 11px var(--mono); whi
   .order, .envs, .guard, .uses { padding-top: 64px; }
 }
 .home { overflow-x: clip; }
+
+/* Template preview on the rehearsal page: what the panel reads, what stays sealed, how it's scored */
+.tpl-peek{display:grid;grid-template-columns:1.4fr 1fr;gap:24px;margin:20px 0 24px;padding:18px 20px;border:1px solid var(--line2);border-radius:12px;background:var(--s1)}
+.tpl-peek .tp-k{font:500 12px var(--sans);letter-spacing:.04em;text-transform:uppercase;color:var(--tx2);margin:0 0 8px}
+.tpl-peek ol,.tpl-peek ul{margin:0 0 14px;padding-left:18px;font-size:14px;line-height:1.5}
+.tpl-peek ul{list-style:none;padding-left:0}
+.tpl-peek li{margin:0 0 6px}
+.tpl-peek li span{margin-left:8px;font-size:12px;opacity:.55;font-variant-numeric:tabular-nums}
+.tpl-peek .tp-crit li{display:flex;justify-content:space-between;max-width:220px}
+@media (max-width:640px){.tpl-peek{grid-template-columns:1fr}}

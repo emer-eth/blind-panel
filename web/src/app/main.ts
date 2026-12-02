@@ -376,6 +376,11 @@ function rehearsePage(mode: Mode) {
     <h1 class="h-page">${esc(TEMPLATE[mode].title)}</h1>
     <p class="lede">A full round on the real testnet with five test wallets: an organizer, two ${esc(w.reviewer.toLowerCase())}s and two ${esc(w.applicants.toLowerCase())}. The protocol is the same for every template; only the questions and the words change. You can play each part yourself or let it run.</p>
     <div class="switch-mode" role="group" aria-label="Template">${MODES.map((m) => `<a class="${mode === m ? "on" : ""}" href="#/rehearse/${m}">${WORDS[m].name}</a>`).join("")}</div>
+    <div class="tpl-peek" aria-label="What this template asks">
+      <div><p class="tp-k">${esc(w.work)} · sealed to the ${esc(w.panel.toLowerCase())}</p><ol>${TEMPLATE[mode].questions.map((q) => `<li>${esc(q.prompt)}<span>${q.kind === "choice" ? "pick one" : `${q.limit ?? 150} words`}</span></li>`).join("")}</ol></div>
+      <div><p class="tp-k">${esc(w.who)} · opens after the results</p><ul>${w.whoFields.map(([, l]) => `<li>${esc(l)}</li>`).join("")}</ul>
+        <p class="tp-k">Scored on</p><ul class="tp-crit">${TEMPLATE[mode].criteria.map((c) => `<li>${esc(c.name)}<span>${c.weight}</span></li>`).join("")}</ul></div>
+    </div>
     ${S.setup.length ? `<ol class="setup">${S.setup.map((s) => `<li class="${s.state}"><span class="ic">${icon(s.state)}</span><div><p>${esc(s.text)}</p>${s.note ? `<p class="fine">${s.state === "fail" ? esc(s.note) : s.note}</p>` : ""}</div></li>`).join("")}</ol>` : ""}
     <div class="row"><button class="btn ink" data-act="rehearse" data-mode="${mode}" ${S.busy ? "disabled" : ""}>${S.busy ? "Setting the stage…" : cast().length ? "Open a new round with the same cast" : "Set the stage"}</button></div>
     <p class="fine">The wallets live in this browser's storage and hold test QOR only. Names are samples.</p>
