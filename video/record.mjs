@@ -68,6 +68,8 @@ async function voice(say) {
   return v;
 }
 function start(v) { if (!v) return; const at = now() - offset; voices.push({ file: v.f, at }); voiceEnd = at + v.dur; }
+/** Let the line being spoken finish, so the picture never moves on ahead of the voice. */
+const quiet = async (pad = 0.25) => { const gap = voiceEnd + pad - (now() - offset); if (gap > 0) await wait(gap * 1000); };
 const cap = async (kicker, text, hold = 0, say = text) => { const v = text ? await voice(say) : null; await ov("caption", kicker, text); start(v); if (hold) await wait(hold); };
 const card = async (html, ms, stay = false, say) => {
   const v = await voice(say); await ov("card", html); start(v);
@@ -120,6 +122,7 @@ for (const [sel, kicker, text, ms] of [
   [".why-now", "Why now", "The post-quantum standards are final, and a public ledger keeps everything. So the envelopes are post-quantum from day one.", 4000],
   [".use-table", "Any panel, any submission", "Hackathons, grants, tenders, hiring, exams, or your own questions. The protocol never changes.", 3600],
 ]) {
+  await quiet();
   await page.locator(sel).first().scrollIntoViewIfNeeded().catch(() => {});
   await page.evaluate((s) => document.querySelector(s)?.scrollIntoView({ behavior: "smooth", block: "center" }), sel);
   await cap(kicker, text, ms);
