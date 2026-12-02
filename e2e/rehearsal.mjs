@@ -1,9 +1,9 @@
 // Runs a whole rehearsal round on the real testnet in a headless browser and checks what each role can read.
-//   npm run dev   then   node e2e/rehearsal.mjs [hiring|tender]
+//   npm run dev   then   node e2e/rehearsal.mjs [hackathon|grant|tender|hiring|exam]
 import { chromium } from "playwright";
 
 const URL = process.env.URL ?? "http://localhost:5199/";
-const mode = process.argv[2] ?? "hiring";
+const mode = process.argv[2] ?? "hackathon";
 const browser = await chromium.launch(process.env.CHROME ? { executablePath: process.env.CHROME } : {});
 const page = await browser.newPage({ viewport: { width: 1360, height: 950 } });
 const errors = [];
@@ -31,7 +31,7 @@ for (let i = 0; i < 2; i++) {
   await page.waitForFunction((n) => document.querySelectorAll(".entries li.e-key").length >= n, i + 1, { timeout: 90000 });
 }
 await page.locator(".playbar .next").filter({ hasText: /answers the questions/ }).waitFor({ timeout: 30000 });
-await page.getByRole("button", { name: /^.*(Applicant|Bidder) A$/ }).click();
+await page.getByRole("button", { name: /^.*(Applicant|Bidder|Team|Proposal|Script) A$/ }).click();
 await page.waitForSelector("#leaks");
 const found = await page.locator(".leak-list li").count();
 console.log(`leak check found ${found}: ${(await page.locator(".leak-list mark").allInnerTexts()).join(" | ")}`);
@@ -53,7 +53,7 @@ for (;;) {
 }
 lap("all scores in, before the lock");
 const memos = await page.locator(".entries li.e-seal").count();
-for (const label of ["Public", "Organizer", "Reviewer 1", "Reviewer 2"]) {
+for (const label of ["Public", "Organizer", "(?:Reviewer|Judge|Evaluator|Marker) 1", "(?:Reviewer|Judge|Evaluator|Marker) 2"]) {
   await page.getByRole("button", { name: new RegExp(`^${label}`) }).first().click(); await page.waitForTimeout(500);
   const rows = (await eachApplicant(() => page.locator(".spanel tbody tr").evaluateAll((trs) => trs.map((tr) => [...tr.querySelectorAll("td")].some((td) => /^\d+$/.test(td.textContent.trim())) ? (tr.classList.contains("own") ? "own" : "plain") : "hidden")))).flat();
   console.log(`before lock, ${label}: ${rows.filter((r) => r === "own").length} own score rows visible, ${rows.filter((r) => r === "plain").length} other scores visible, ${rows.filter((r) => r === "hidden").length} hidden`);
@@ -67,7 +67,7 @@ await page.waitForSelector(".checks li.ok"); await page.waitForTimeout(4000);
 console.log("checks:\n " + (await page.locator(".proof .checks li").allInnerTexts()).join("\n "));
 console.log("recusals:", (await eachApplicant(() => page.locator("tr.recused").allInnerTexts())).flat().map((t) => t.replace(/\s+/g, " ")).join(" | ") || "none");
 await shot("2-reviewer-view");
-for (const label of ["Public", "(?:Applicant|Bidder) A", "Organizer"]) {
+for (const label of ["Public", "(?:Applicant|Bidder|Team|Proposal|Script) A", "Organizer"]) {
   await page.getByRole("button", { name: new RegExp(`^${label}`) }).first().click(); await page.waitForTimeout(500);
   const per = await eachApplicant(async () => [await page.locator(".dossier .plain").count(), await page.locator(".dossier .sealed").count()]);
   const plain = per.reduce((s, x) => s + x[0], 0), sealed = per.reduce((s, x) => s + x[1], 0);

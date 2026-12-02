@@ -9,7 +9,7 @@ import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils.js";
 import { bech32 } from "@scure/base";
 import { fromBase64Url, toBase64Url } from "@qorechain/qoreseal";
 import { REST } from "../../../lib/tx.mjs";
-import { LEGACY_QUESTIONS, MODES, type Mode, type Question } from "./presets";
+import { LEGACY_QUESTIONS, MODES, WORDS, type Mode, type Question } from "./presets";
 
 export const TAG = "bus1";
 export const APP = "blind-until-scored";
@@ -259,14 +259,15 @@ export function orderChecks(R: Round) {
   // Submissions end at the closing time, or earlier if the organizer locks first.
   const shut = !!R.closesAt && (Date.now() > R.closesAt || !!R.lock);
   const inTime = R.candidates.every((c) => Date.parse(c.entry.time) <= R.closesAt!);
-  const n = R.candidates.length, apps = `${n} application${n === 1 ? "" : "s"}`;
+  const n = R.candidates.length, apps = `${n} submission${n === 1 ? "" : "s"}`, w = WORDS[R.mode];
+  const one = w.applicant.toLowerCase(), aOne = `${/^[aeiou]/.test(one) ? "an" : "a"} ${one}`, judge = w.reviewer.toLowerCase();
   const closing = R.closesAt ? [{ ok: shut && inTime, wait: !shut, text: shut ? `All ${apps} sealed before submissions closed${lastApply ? ` (last at block ${lastApply.height})` : ""}` : `Submissions open: ${apps} so far` }] : [];
   return [
-    { ok: !!R.keysReadyAt && (!firstApply || R.keysReadyAt < firstApply), wait: !R.keysReadyAt, text: R.keysReadyAt ? `Panel keys bound at block ${R.keysReadyAt}${firstApply ? `, before the first application at ${firstApply}` : ""}` : "Panel keys not all published yet" },
+    { ok: !!R.keysReadyAt && (!firstApply || R.keysReadyAt < firstApply), wait: !R.keysReadyAt, text: R.keysReadyAt ? `Panel keys bound at block ${R.keysReadyAt}${firstApply ? `, before the first submission at ${firstApply}` : ""}` : "Panel keys not all published yet" },
     ...closing,
     ...(() => {
       const rec = R.candidates.flatMap((c) => [...c.recused.values()]);
-      return rec.length ? [{ ok: true, wait: false, text: `${rec.length} reviewer${rec.length > 1 ? "s" : ""} stepped aside after recognising an applicant; ${rec.length > 1 ? "their scores" : "that score"} for them ${rec.length > 1 ? "don't" : "doesn't"} count` }] : [];
+      return rec.length ? [{ ok: true, wait: false, text: `${rec.length} ${judge}${rec.length > 1 ? "s" : ""} stepped aside after recognising ${aOne}; ${rec.length > 1 ? "their scores" : "that score"} for them ${rec.length > 1 ? "don't" : "doesn't"} count` }] : [];
     })(),
     ...(R.sealedScores ? sealedChecks(R) : [
       { ok: !!R.lock && scores.every((h) => h < R.lock!.height), wait: !R.lock, text: R.lock ? `All ${scores.length} counted scores signed before the lock at block ${R.lock.height}` : `${scores.length} score${scores.length === 1 ? "" : "s"} signed; not locked yet` },

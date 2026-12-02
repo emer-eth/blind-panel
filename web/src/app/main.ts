@@ -51,16 +51,18 @@ function roleOf(R: Round | null, addr: string): { key: string; label: string; ki
   const m = castMember(addr);
   if (!R) return { key: "visitor", label: m?.label ?? "Visitor", kind: "visitor" };
   const w = WORDS[R.mode];
-  if (m?.role === "candidate") m.label = `${w.applicant} ${m.preset}`;
+  if (m) m.label = castLabel(R, m);
   const ri = R.panel.indexOf(addr), c = R.candidates.find((x) => x.address === addr);
   if (addr && addr === R.organizer && ri < 0) return { key: "org", label: m?.label ?? "Organizer", kind: "organizer" };
-  if (ri >= 0) return { key: `r${ri}`, label: m?.label ?? `Reviewer ${ri + 1}${addr === R.organizer ? " · organizer" : ""}`, kind: "reviewer" };
+  if (ri >= 0) return { key: `r${ri}`, label: m?.label ?? `${w.reviewer} ${ri + 1}${addr === R.organizer ? " · organizer" : ""}`, kind: "reviewer" };
   if (c) return { key: `c${c.n}`, label: m?.label ? `${m.label} · #${c.n}` : `${w.applicant} #${c.n}`, kind: "candidate" };
   if (m?.role === "candidate") return { key: m.preset ?? "c", label: m.label, kind: "candidate" };
   return { key: "visitor", label: addr ? short(addr) : "Visitor", kind: "visitor" };
 }
-/** Cast labels follow the round's wording ("Bidder A" in a tender). */
-const castLabel = (R: Round, m: CastMember) => (m.role === "candidate" ? `${WORDS[R.mode].applicant} ${m.preset}` : m.label);
+/** Cast labels follow the round's wording ("Bidder A" and "Evaluator 1" in a tender, "Team A" and "Judge 1" at a hackathon). */
+const castLabel = (R: Round, m: CastMember) =>
+  m.role === "candidate" ? `${WORDS[R.mode].applicant} ${m.preset}` : m.role === "reviewer" ? m.label.replace(/^\S+/, WORDS[R.mode].reviewer) : m.label;
+const asMode = (x?: string): Mode => (MODES.includes(x as Mode) ? (x as Mode) : "hackathon");
 const isRehearsal = (R: Round | null) => !!R?.organizer && !!castMember(R.organizer);
 
 function actorFor(addr: string): Actor | null {
@@ -74,7 +76,7 @@ function actorFor(addr: string): Actor | null {
 function parseRoute() {
   const h = location.hash.replace(/^#\/?/, "");
   const [name, id] = h.split("/");
-  S.route = name === "r" && id ? { name: "round", id } : name === "rehearse" ? { name: "rehearse", id: id ?? "hiring" } : name === "new" ? { name: "new", id: "" } : { name: "home", id: "" };
+  S.route = name === "r" && id ? { name: "round", id } : name === "rehearse" ? { name: "rehearse", id: asMode(id) } : name === "new" ? { name: "new", id: "" } : { name: "home", id: "" };
   S.toast = null;
   if (S.route.name === "round") {
     if (S.round?.id !== S.route.id) { S.round = null; S.ledgerSig = ""; S.roundErr = ""; }
@@ -169,7 +171,7 @@ function nextCue(R: Round) {
   const w = WORDS[R.mode];
   const reviewers = c.filter((m) => m.role === "reviewer"), applicants = c.filter((m) => m.role === "candidate");
   const org = c.find((m) => m.role === "organizer")!;
-  for (const r of reviewers) if (!R.keys.has(r.address)) return { who: r, text: `${r.label} binds a sealing key`, act: () => publishKey(rehearsalActor(r), R) };
+  for (const r of reviewers) if (!R.keys.has(r.address)) return { who: r, text: `${castLabel(R, r)} binds a sealing key`, act: () => publishKey(rehearsalActor(r), R) };
   if (!R.lock) {
     for (const a of applicants) if (!R.candidates.some((x) => x.address === a.address)) {
       const p = APPLICANTS[R.mode]?.[a.preset!];
@@ -179,14 +181,14 @@ function nextCue(R: Round) {
     for (const [ri, r] of reviewers.entries()) for (const cand of R.candidates) if (!(R.sealedScores ? cand.sealed : cand.scores).has(r.address) && !cand.recused.has(r.address)) {
       const a = applicants.find((x) => x.address === cand.address);
       const preset = a ? APPLICANTS[R.mode]?.[a.preset!]?.scores[ri] : undefined;
-      if (preset === null) return { who: r, text: `${r.label} recognises ${w.applicant.toLowerCase()} #${cand.n} and steps aside`, act: () => recuse(rehearsalActor(r), R, cand.n) };
+      if (preset === null) return { who: r, text: `${castLabel(R, r)} recognises ${w.applicant.toLowerCase()} #${cand.n} and steps aside`, act: () => recuse(rehearsalActor(r), R, cand.n) };
       const values = preset ?? R.criteria.map(() => 7);
-      return { who: r, text: `${r.label} reads ${w.applicant.toLowerCase()} #${cand.n}'s answers and ${R.sealedScores ? "seals a score nobody else can see yet" : "signs a score"}`, act: () => score(rehearsalActor(r), R, cand.n, values) };
+      return { who: r, text: `${castLabel(R, r)} reads ${w.applicant.toLowerCase()} #${cand.n}'s answers and ${R.sealedScores ? "seals a score nobody else can see yet" : "signs a score"}`, act: () => score(rehearsalActor(r), R, cand.n, values) };
     }
     return { who: org, text: "The organizer locks the scores", act: () => lock(rehearsalActor(org), R) };
   }
   if (R.sealedScores && !R.results) {
-    for (const r of reviewers) if (unrevealed(R, r.address)) return { who: r, text: `${r.label} reveals their sealed scores`, act: () => reveal(rehearsalActor(r), R) };
+    for (const r of reviewers) if (unrevealed(R, r.address)) return { who: r, text: `${castLabel(R, r)} reveals their sealed scores`, act: () => reveal(rehearsalActor(r), R) };
     return { who: org, text: "The organizer publishes the results", act: () => publishResults(rehearsalActor(org), R) };
   }
   for (const cand of R.candidates) if (!cand.unveil) {
@@ -285,7 +287,7 @@ function header() {
   return `<header class="top">
     <a class="mark" href="#/" aria-label="Blind Panel, home"><svg width="20" height="20" viewBox="0 0 18 18" fill="none" aria-hidden="true"><circle cx="9" cy="9" r="7.25" stroke="currentColor" stroke-width="1.5"/><path d="M9 1.75a7.25 7.25 0 0 1 0 14.5z" fill="currentColor"/></svg><span>Blind Panel</span></a>
     <nav class="nav">
-      <a href="#/rehearse/hiring">Rehearse</a>
+      <a href="#/rehearse/hackathon">Rehearse</a>
       <a href="#/new">New round</a>
       <a href="/soundcheck.html">Soundcheck</a>
       <span class="net">diana testnet</span>
@@ -308,21 +310,21 @@ function home() {
   return `<main class="home">
     <section class="hero">
       <div class="hero-copy">
-        <p class="eyebrow">Post-quantum blind review on QoreChain</p>
+        <p class="eyebrow">Post-quantum blind judging on QoreChain</p>
         <h1>Judge the work.<br><em>Meet the person after.</em></h1>
-        <p class="lede">Every application is sealed in two envelopes. Reviewers read the work, score it blind, and lock the scores on chain. Names open only after that block, and anyone can check the order.</p>
+        <p class="lede">For any panel judging any submission: hackathon entries, grant proposals, tenders, job applications, exam scripts. Every submission is sealed in two envelopes. The panel reads the work, scores it blind and locks the scores on chain. Names open only after that block, and anyone can check the order.</p>
         <div class="cta">
-          <a class="btn ink" href="#/rehearse/hiring">Rehearse a round</a>
+          <a class="btn ink" href="#/rehearse/hackathon">Rehearse a round</a>
           <button class="btn ghost" data-act="to-audit">Audit a round</button>
         </div>
         <p class="fine">Rehearsals run on the real testnet with five test wallets made in your browser. No wallet needed. With QoreX on testnet you can <a href="#/new">open a real round</a>.</p>
       </div>
       <div class="specimen" aria-hidden="true">
         <div class="sheet">
-          <p class="sheet-k">Applicant 2 · Backend engineer, payments · sample</p>
-          <div class="sheet-sec"><b>Describe a system you built or scaled</b><p>A card-payments API that went from 40 to 900 requests a second. The first thing to break was retries: duplicate charges under load. I added idempotency keys at the edge…</p></div>
-          <div class="sheet-sec who"><b>Who they are</b>
-            <p><span class="ink-line">Ada Mensah · sample</span></p><p><span class="ink-line">Self-taught · previously at Lumen Pay</span></p>
+          <p class="sheet-k">Team 1 · Open Build Week · sample</p>
+          <div class="sheet-sec"><b>What it does, in plain words</b><p>A shared house kitty. Flatmates add receipts, and every Sunday it settles who owes whom: six flatmates in at most five transfers…</p></div>
+          <div class="sheet-sec who"><b>The team</b>
+            <p><span class="ink-line">Kitty Labs · sample</span></p><p><span class="ink-line">@kittylabs · Best UX, spring hackathon</span></p>
           </div>
           <div class="stamp">Results published<br><small>names open after this block</small></div>
         </div>
@@ -345,17 +347,17 @@ function home() {
     <section class="guard">
       <div class="sec-head"><h2>A seal can't hide a giveaway. These can.</h2><p class="lede">A sharp reviewer can still spot someone from a link, an employer or a familiar project.</p></div>
       <div class="use-grid three">
-        <div><b>Leak check before sealing</b><p>Answers are checked against the applicant's own envelope 2, plus links and handles. In the browser, before anything is sealed.</p><p class="g-demo">A card-payments API at <mark>Lumen Pay</mark> that went from 40 to 900 requests a second.</p></div>
+        <div><b>Leak check before sealing</b><p>Answers are checked against the applicant's own envelope 2, plus links and handles. In the browser, before anything is sealed.</p><p class="g-demo"><mark>Kitty Labs</mark> matches net balances, so six flatmates settle in five transfers. Code: <mark>github.com/kittylabs</mark></p></div>
         <div><b>Same questions for everyone</b><p>Fixed questions, word limits and choices. Answers compare like for like and carry fewer fingerprints.</p></div>
-        <div><b>"I recognise this applicant"</b><p>A reviewer who knows someone steps aside on chain. Their score for that applicant doesn't count, and the record shows it.</p></div>
+        <div><b>"I recognise this one"</b><p>A judge who knows who made it steps aside on chain. Their score for that entry doesn't count, and the record shows it.</p></div>
       </div>
     </section>
 
     <section class="uses">
-      <div class="sec-head"><h2>Wherever order matters.</h2></div>
-      <div class="use-table" role="table" aria-label="Where it applies">
+      <div class="sec-head"><h2>Any panel. Any submission.</h2><p class="lede">The protocol never changes: sealed work, sealed scores, a lock, then names. Each template only sets the questions and the words. Every one runs a full rehearsal on testnet.</p></div>
+      <div class="use-table" role="table" aria-label="Templates">
         <div class="ut-row ut-h" role="row"><span role="columnheader"></span><span role="columnheader">Scored first</span><span role="columnheader">Opens after the results</span><span role="columnheader"></span></div>
-        ${([["Hiring", "Skills, system answers, the take-home", "Name, school, past employers", "#/rehearse/hiring"], ["Tenders", "The technical proposal", "Bidder, price and terms", "#/rehearse/tender"], ["Grants", "The problem and the plan", "Team, organisation, past funding", ""], ["Exams", "The script", "Student, class and school", ""]] as const).map(([n, a, b, href]) => `<div class="ut-row" role="row"><b role="cell">${n}</b><span role="cell">${a}</span><span role="cell">${b}</span><span role="cell">${href ? `<a class="btn quiet sm" href="${href}">Rehearse</a>` : `<a class="btn quiet sm" href="#/new">Open a round</a>`}</span></div>`).join("")}
+        ${([["Hackathons", "The build: what it does, what to try", "Team, socials, past wins, backers", "hackathon"], ["Grants", "The problem and the plan", "Team, organisation, past funding", "grant"], ["Tenders", "The technical proposal", "Bidder, price and terms", "tender"], ["Hiring", "Skills, system answers, the take-home", "Name, school, past employers", "hiring"], ["Exams", "The script", "Student, class and school", "exam"], ["Your own", "Any questions you set", "Whatever should stay sealed", ""]] as const).map(([n, a, b, m]) => `<div class="ut-row" role="row"><b role="cell">${n}</b><span role="cell">${a}</span><span role="cell">${b}</span><span role="cell">${m ? `<a class="btn quiet sm" href="#/rehearse/${m}">Rehearse</a>` : `<a class="btn quiet sm" href="#/new">Open a round</a>`}</span></div>`).join("")}
       </div>
     </section>
 
@@ -372,11 +374,11 @@ function rehearsePage(mode: Mode) {
   return `<main class="narrow">
     <p class="eyebrow">Rehearsal · ${esc(w.round)}</p>
     <h1 class="h-page">${esc(TEMPLATE[mode].title)}</h1>
-    <p class="lede">A full round on the real testnet with five test wallets: an organizer, two reviewers and two ${esc(w.applicants.toLowerCase())}. You can play each part yourself or let it run.</p>
-    <div class="switch-mode"><a class="${mode === "hiring" ? "on" : ""}" href="#/rehearse/hiring">Hiring</a><a class="${mode === "tender" ? "on" : ""}" href="#/rehearse/tender">Tender</a></div>
+    <p class="lede">A full round on the real testnet with five test wallets: an organizer, two ${esc(w.reviewer.toLowerCase())}s and two ${esc(w.applicants.toLowerCase())}. The protocol is the same for every template; only the questions and the words change. You can play each part yourself or let it run.</p>
+    <div class="switch-mode" role="group" aria-label="Template">${MODES.map((m) => `<a class="${mode === m ? "on" : ""}" href="#/rehearse/${m}">${WORDS[m].name}</a>`).join("")}</div>
     ${S.setup.length ? `<ol class="setup">${S.setup.map((s) => `<li class="${s.state}"><span class="ic">${icon(s.state)}</span><div><p>${esc(s.text)}</p>${s.note ? `<p class="fine">${s.state === "fail" ? esc(s.note) : s.note}</p>` : ""}</div></li>`).join("")}</ol>` : ""}
     <div class="row"><button class="btn ink" data-act="rehearse" data-mode="${mode}" ${S.busy ? "disabled" : ""}>${S.busy ? "Setting the stage…" : cast().length ? "Open a new round with the same cast" : "Set the stage"}</button></div>
-    <p class="fine">The wallets live in this browser's storage and hold test QOR only. Applicants' names are samples.</p>
+    <p class="fine">The wallets live in this browser's storage and hold test QOR only. Names are samples.</p>
   </main>`;
 }
 
@@ -405,7 +407,7 @@ function questionEditor(mode: Mode) {
 }
 
 function newPage() {
-  const mode = (draft("new-mode", "hiring") as Mode);
+  const mode = (draft("new-mode", "hackathon") as Mode);
   const p = TEMPLATE[mode];
   return `<main class="narrow">
     <p class="eyebrow">New round · QoreX on testnet</p>
@@ -750,7 +752,7 @@ function docket(R: Round) {
   const checks = orderChecks(R);
   const keyRows = R.panel.map((p, i) => {
     const k = S.keyChecks.get(`${R.id}:${p}`);
-    const label = esc(castMember(p)?.label ?? `Reviewer ${i + 1}`);
+    const label = esc(roleOf(R, p).label);
     if (!R.keys.has(p)) return `<li class="wait">○ ${label}: no key yet</li>`;
     if (!k) return `<li class="wait">◌ ${label}: checking the ML-DSA binding…</li>`;
     return `<li class="${k.ok ? "ok" : "bad"}">${k.ok ? "✓" : "✕"} ${label}: ${k.ok ? `binding verified on chain${k.type ? ` (${esc(k.type)})` : ""}${k.registry ? " · same key in the chain's KEM registry" : ""}` : esc(k.why)}</li>`;
@@ -811,7 +813,7 @@ function roundPage() {
 
 function render() {
   const app = $("#app")!;
-  const body = S.route.name === "round" ? roundPage() : S.route.name === "rehearse" ? rehearsePage(S.route.id === "tender" ? "tender" : "hiring") : S.route.name === "new" ? newPage() : home();
+  const body = S.route.name === "round" ? roundPage() : S.route.name === "rehearse" ? rehearsePage(asMode(S.route.id)) : S.route.name === "new" ? newPage() : home();
   const had = document.querySelector(".modal, .drawer.open");
   app.innerHTML = `${header()}${body}<footer class="foot">Testnet only (qorechain-diana) · ML-KEM-1024 via QoreSeal · ML-DSA-87 via QoreSign · <a href="https://github.com/emer-eth/blind-panel" target="_blank" rel="noreferrer">source</a></footer>`;
   if (!had) (document.querySelector('.modal [data-autofocus], .drawer.open [data-autofocus]') as HTMLElement | null)?.focus({ preventScroll: true });
@@ -873,10 +875,10 @@ document.addEventListener("click", async (ev) => {
       render(); break;
     case "audit": goAudit(); break;
     case "to-audit": document.getElementById("audit")?.scrollIntoView({ behavior: "smooth", block: "center" }); (document.getElementById("audit-id") as HTMLInputElement | null)?.focus({ preventScroll: true }); break;
-    case "rehearse": rehearse(el.dataset.mode === "tender" ? "tender" : "hiring"); break;
+    case "rehearse": rehearse(asMode(el.dataset.mode)); break;
     case "new-mode": S.drafts["new-mode"] = el.dataset.mode!; S.questions = null; for (const k of Object.keys(S.drafts)) if (/^new-(title|brief|c\d|w\d)$/.test(k)) delete S.drafts[k]; render(); break;
     case "open-round": {
-      const mode = (draft("new-mode", "hiring") as Mode), p = TEMPLATE[mode];
+      const mode = (draft("new-mode", "hackathon") as Mode), p = TEMPLATE[mode];
       const panel = draft("new-panel", S.qorex).split(/[\s,]+/).filter(Boolean);
       const criteria = p.criteria.map((c, i) => ({ name: draft(`new-c${i}`, c.name).trim() || c.name, weight: Math.max(0, Math.min(100, Number(draft(`new-w${i}`, String(c.weight))) || 0)) }));
       if (!panel.length || panel.some((x) => !/^qor1[0-9a-z]{38,58}$/.test(x))) { S.toast = { kind: "bad", text: "Each panel line must be a qor1 address." }; render(); break; }

@@ -3,26 +3,39 @@
 // Rehearsal applicants are fictional and labelled as samples.
 import type { RoundDraft, Who, Work } from "./flows";
 
-export type Mode = "hiring" | "tender" | "grant" | "exam";
-export const MODES: Mode[] = ["hiring", "tender", "grant", "exam"];
+export type Mode = "hackathon" | "grant" | "tender" | "hiring" | "exam";
+export const MODES: Mode[] = ["hackathon", "grant", "tender", "hiring", "exam"];
 export type Question = { id: string; prompt: string; kind: "text" | "choice"; limit?: number; options?: string[] };
 
 type Words = {
-  name: string; round: string; applicant: string; applicants: string; panel: string;
+  name: string; round: string; applicant: string; applicants: string; panel: string; reviewer: string;
   work: string; who: string; whoFields: [string, string][];
 };
 export const WORDS: Record<Mode, Words> = {
-  hiring: { name: "Hiring", round: "Hiring round", applicant: "Applicant", applicants: "Applicants", panel: "Panel", work: "The work", who: "Who they are",
+  hackathon: { name: "Hackathon", round: "Hackathon judging", applicant: "Team", applicants: "Teams", panel: "Judges", reviewer: "Judge", work: "The build", who: "The team",
+    whoFields: [["name", "Team and members"], ["contact", "Contact"], ["background", "Socials, past wins, backers"]] },
+  hiring: { name: "Hiring", round: "Hiring round", applicant: "Applicant", applicants: "Applicants", panel: "Panel", reviewer: "Reviewer", work: "The work", who: "Who they are",
     whoFields: [["name", "Name"], ["contact", "Contact"], ["background", "School and past employers"]] },
-  tender: { name: "Tender", round: "Tender", applicant: "Bidder", applicants: "Bidders", panel: "Evaluation committee", work: "Technical proposal", who: "Bidder and price",
+  tender: { name: "Tender", round: "Tender", applicant: "Bidder", applicants: "Bidders", panel: "Evaluation committee", reviewer: "Evaluator", work: "Technical proposal", who: "Bidder and price",
     whoFields: [["name", "Company"], ["contact", "Contact"], ["background", "Price and terms"]] },
-  grant: { name: "Grant", round: "Grant round", applicant: "Proposal", applicants: "Proposals", panel: "Panel", work: "The proposal", who: "Who's applying",
+  grant: { name: "Grant", round: "Grant round", applicant: "Proposal", applicants: "Proposals", panel: "Panel", reviewer: "Reviewer", work: "The proposal", who: "Who's applying",
     whoFields: [["name", "Name or team"], ["contact", "Contact"], ["background", "Organisation and past funding"]] },
-  exam: { name: "Exam", round: "Exam", applicant: "Script", applicants: "Scripts", panel: "Markers", work: "The answers", who: "The student",
+  exam: { name: "Exam", round: "Exam", applicant: "Script", applicants: "Scripts", panel: "Markers", reviewer: "Marker", work: "The answers", who: "The student",
     whoFields: [["name", "Student name"], ["contact", "Student number"], ["background", "Class and school"]] },
 };
 
 export const TEMPLATE: Record<Mode, Omit<RoundDraft, "panel" | "closesAt">> = {
+  hackathon: {
+    mode: "hackathon", title: "Open Build Week, final judging",
+    brief: "Entries are judged on the build alone. Team names, socials and past wins open only after every score is locked.",
+    criteria: [{ name: "Execution", weight: 35 }, { name: "Originality", weight: 25 }, { name: "Craft", weight: 20 }, { name: "Potential", weight: 20 }],
+    questions: [
+      { id: "track", prompt: "Track", kind: "choice", options: ["Payments", "AI agents", "Privacy", "Games"] },
+      { id: "what", prompt: "What it does, in plain words", kind: "text", limit: 60 },
+      { id: "try", prompt: "What should a judge try, and what happens?", kind: "text", limit: 120 },
+      { id: "hard", prompt: "The hardest problem you solved", kind: "text", limit: 120 },
+    ],
+  },
   hiring: {
     mode: "hiring", title: "Backend engineer, payments",
     brief: "We're judging the work first. Names, schools and past employers stay sealed until every score is locked.",
@@ -76,7 +89,67 @@ export const LEGACY_QUESTIONS: Question[] = [
 
 export type Preset = { work: Work; leaky?: Work; who: Who; scores: (number[] | null)[] };
 /** Rehearsal applicants. `leaky` is what the form is pre-filled with, so the leak check has something to catch. */
-export const APPLICANTS: Partial<Record<Mode, Record<string, Preset>>> = {
+export const APPLICANTS: Record<Mode, Record<string, Preset>> = {
+  hackathon: {
+    A: {
+      work: {
+        track: "Payments",
+        what: "A shared house kitty. Flatmates add receipts, and every Sunday it settles who owes whom.",
+        try: "Add two receipts as different flatmates, then press Settle. Each person gets one transfer, never a chain of IOUs.",
+        hard: "Keeping transfers to a minimum. We match net balances, so six flatmates settle in at most five transfers, and the tests prove it.",
+      },
+      leaky: {
+        try: "Add two receipts as different flatmates, then press Settle. Each person gets one transfer. Code: github.com/kittylabs/kitty, follow @kittylabs",
+        hard: "Keeping transfers to a minimum. Kitty Labs matches net balances, so six flatmates settle in at most five transfers.",
+      },
+      who: { name: "Kitty Labs (sample)", contact: "team@example.com", background: "@kittylabs on X; won Best UX at a spring hackathon" },
+      scores: [[9, 8, 8, 8], [8, 9, 8, 7]],
+    },
+    B: {
+      work: {
+        track: "AI agents",
+        what: "A chatbot that answers questions about your documents.",
+        try: "Sign up, upload a PDF and ask it a question.",
+        hard: "Getting large uploads to work.",
+      },
+      who: { name: "Northstar Devs (sample)", contact: "hello@example.com", background: "Three-time hackathon winners; backed by a well-known studio" },
+      scores: [[6, 4, 6, 5], null], // Judge 2 recognises a well-known team and steps aside
+    },
+  },
+  grant: {
+    A: {
+      work: {
+        problem: "Small food banks track stock on paper, so donated food expires on the shelf.",
+        plan: "A free stock app for volunteers: scan in, scan out, and a weekly list of what expires next. Pilot with four food banks over six months.",
+        stage: "Prototype",
+        measure: "Less food thrown away at the pilot sites, counted every month.",
+      },
+      leaky: { plan: "A free stock app for volunteers: scan in, scan out, and a weekly list of what expires next. Harrow Food Tech will pilot it with four food banks. Demo: harrowfood.example" },
+      who: { name: "Harrow Food Tech (sample)", contact: "grants@example.com", background: "Volunteer group; small council grant in 2025" },
+      scores: [[9, 8, 8], [8, 8, 9]],
+    },
+    B: {
+      work: { problem: "People need better community apps.", plan: "Build a platform and grow a community around it.", stage: "Idea", measure: "Downloads." },
+      who: { name: "Quill Foundation (sample)", contact: "hello@example.com", background: "Funded in each of the last three rounds" },
+      scores: [[5, 4, 5], null],
+    },
+  },
+  exam: {
+    A: {
+      work: {
+        q1: "ML-KEM only agrees a short shared secret. That secret keys a fast symmetric cipher such as AES-GCM, which encrypts the message itself. Public-key maths on every byte would be slow and the ciphertext large.",
+        q2: "Customer records copied today, still encrypted, could be opened once a large quantum computer exists. Anything that must stay secret for ten years is already at risk.",
+      },
+      leaky: { q2: "Customer records copied today could be opened once a large quantum computer exists, as Riverside Academy's own data policy warns. Lina, 12B." },
+      who: { name: "Lina Haddad (sample)", contact: "Student 20417", background: "Class 12B, Riverside Academy" },
+      scores: [[9, 8, 8], [9, 9, 8]],
+    },
+    B: {
+      work: { q1: "Because it encrypts the key.", q2: "Hackers." },
+      who: { name: "Tom Reyes (sample)", contact: "Student 20488", background: "Class 12C, Riverside Academy" },
+      scores: [[4, 3, 5], null],
+    },
+  },
   hiring: {
     A: {
       work: {

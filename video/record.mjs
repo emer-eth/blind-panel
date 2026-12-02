@@ -108,14 +108,14 @@ await page.goto(URL); await page.waitForSelector("h1"); await wait(600);
 
 await ov("card", "<div></div>"); await wait(700); const startT = now() - offset;
 await card(`<div class="logo"></div><h1>Blind Panel</h1><p class="lead">Judge the work. Meet the person after.</p><p class="meta">Post-quantum blind review on QoreChain · ML-KEM-1024 · ML-DSA-87</p>`, 5200, true, "Blind Panel. Judge the work, and meet the person after.");
-await card(`<p class="k">The problem</p><h2>Blind review runs on a promise.</h2><ul><li>Someone holds the CVs and says they won't look.</li><li>Reviewers see each other's scores and follow them.</li><li>Nobody can prove the order things happened in.</li></ul><p class="lead s">Blind Panel makes that order a fact anyone can check on chain.</p>`, 7800, false, "Blind review runs on a promise. Someone holds the CVs and says they won't look. Reviewers see each other's scores, and follow them. And nobody can prove the order things happened in. Blind Panel makes that order a fact anyone can check on chain.");
+await card(`<p class="k">The problem</p><h2>Judging runs on a promise.</h2><ul><li>Someone holds the names and says they won't look.</li><li>Judges see each other's scores and follow them.</li><li>Famous names get a head start.</li></ul><p class="lead s">Hackathons, grants, tenders, hiring, exams: the same promise, and nobody can check it.</p>`, 7800, false, "Judging runs on a promise. Someone holds the names and says they won't look. Judges see each other's scores, and follow them. Famous names get a head start. Hackathons, grants, tenders, hiring: it's the same promise everywhere, and nobody can check it.");
 
 // landing
-await cap("The idea", "Two sealed envelopes per application. The panel opens the work. Names open only after every score is final.", 4200);
+await cap("The idea", "Blind Panel seals every submission in two envelopes. The panel opens the work. Names open only after every score is final, and the chain proves the order.", 4200);
 for (const [sel, kicker, text, ms] of [
   [".order-list", "The order is the proof", "Seven steps, each a transaction. Their block order shows nobody could peek early.", 4200],
   [".env-cards", "Two envelopes", "Envelope 1 is sealed to every panel key. Envelope 2 is sealed to the applicant alone.", 4000],
-  [".use-table", "Wherever order matters", "Hiring, two-envelope tenders, grants, auditions, exam marking.", 3600],
+  [".use-table", "Any panel, any submission", "Hackathons, grants, tenders, hiring, exams, or your own questions. The protocol never changes.", 3600],
 ]) {
   await page.locator(sel).first().scrollIntoViewIfNeeded().catch(() => {});
   await page.evaluate((s) => document.querySelector(s)?.scrollIntoView({ behavior: "smooth", block: "center" }), sel);
@@ -124,10 +124,11 @@ for (const [sel, kicker, text, ms] of [
 await page.evaluate(() => window.scrollTo({ top: 0, behavior: "smooth" })); await wait(900);
 await ov("caption", null);
 
-await card(`<p class="k">Live demo</p><h2>A full hiring round on QoreChain testnet.</h2><p class="lead s">Five test wallets: an organizer, two reviewers, two applicants.<br>Every step below is a real hybrid-signed transaction.</p>`, 5000, false, "Here's a full hiring round on QoreChain testnet. Five test wallets: an organizer, two reviewers and two applicants. Every step is a real transaction.");
+await card(`<p class="k">Live demo</p><h2>Hackathon judging on QoreChain testnet.</h2><p class="lead s">Five test wallets: an organizer, two judges, two teams.<br>Every step below is a real hybrid-signed transaction.</p>`, 5000, false, "Here's a full hackathon judging round on QoreChain testnet. Five test wallets: an organizer, two judges and two teams. Every step is a real transaction.");
 
 // set the stage
 await click(page.getByRole("link", { name: /Rehearse a round/ }).first());
+await page.waitForURL(/rehearse\/hackathon/);
 await page.waitForURL(/rehearse/); await wait(700);
 await cap("Rehearsal", "The page makes five wallets, funds them from a test faucet and registers their post-quantum keys.");
 await click(page.getByRole("button", { name: /Set the stage|Open a new round/ }));
@@ -135,39 +136,39 @@ await compressed(page.waitForURL(/#\/r\/[0-9a-f]{8}/, { timeout: 300000 }).then(
 const id = page.url().split("/r/")[1];
 await cap("Round opened", "Questions, criteria, weights and the panel are in a document; a transaction carries its hash.", 3800);
 await aim(page.locator(".stages, .queue").first(), 800);
-await cap("The booth", "Left: who you're seeing the round as, the applicants and the round's phases. Middle: one application. Right: scores and proof.", 4600);
+await cap("The booth", "Left: who you're seeing the round as, the teams and the round's phases. Middle: one entry. Right: scores and proof.", 4600);
 
 // keys
-await playCue("Step 1 · Panel keys", "Reviewer 1 makes an ML-KEM-1024 key in the browser and binds it with an ML-DSA-87 signature the chain verifies.", 1600);
-await playCue("Step 1 · Panel keys", "Reviewer 2 does the same. The key also goes in QoreChain's KEM registry, and the app checks the two match.", 1200);
+await playCue("Step 1 · Panel keys", "Judge 1 makes an ML-KEM-1024 key in the browser and binds it with an ML-DSA-87 signature the chain verifies.", 1600);
+await playCue("Step 1 · Panel keys", "Judge 2 does the same. The key also goes in QoreChain's KEM registry, and the app checks the two match.", 1200);
 
 // applicant A with the leak check
-await cap("Step 2 · Apply", "Applicant A fills in the organizer's questions. Who they are goes in a second envelope.");
-await view("Applicant A"); await page.waitForSelector("#leaks"); await wait(500);
+await cap("Step 2 · Enter", "Team A answers the organizer's questions about the build. Who they are goes in a second envelope.");
+await view("Team A"); await page.waitForSelector("#leaks"); await wait(500);
 await aim(page.locator("#leaks"), 900);
-await cap("Leak check", "Before anything is sealed, the page checks the answers against the applicant's own identity: their employer, links, handles.", 4600);
+await cap("Leak check", "Before anything is sealed, the page checks the answers against the team's own identity: its name, links, handles.", 4600);
 await click(page.getByRole("button", { name: "Seal both and apply" }));
 await cap("Leak check", "Sealing with a giveaway needs a second press. Remove it instead. All of this runs in the browser; nothing has been sent.", 2600);
 while (await page.locator(".leak-list li").count()) { await click(page.getByRole("button", { name: "Remove it" }).first(), 500); await wait(500); }
 await aim(page.locator(".leak-ok"), 600); await wait(1600);
-await cap("Step 2 · Apply", "Envelope 1, the work, is sealed to both panel keys. Envelope 2 is sealed to the applicant, with a SHA-256 commitment on chain.");
+await cap("Step 2 · Enter", "Envelope 1, the build, is sealed to both judges' keys. Envelope 2 is sealed to the team, with a SHA-256 commitment on chain.");
 const prevA = await nextText();
 await click(page.getByRole("button", { name: "Seal both and apply" }));
 await compressed(cueDone(prevA), 1400);
-await playCue("Step 2 · Apply", "Applicant B applies the same way.", 1000);
+await playCue("Step 2 · Enter", "Team B enters the same way.", 1000);
 
 // reviewers read and seal
-await view("Reviewer 1"); await pick(0); await wait(400);
+await view("Judge 1"); await pick(0); await wait(400);
 await aim(page.locator(".env.work, .dossier .plain").first(), 900);
-await cap("Step 3 · Score, sealed", "Reviewer 1 can read the work. The identity underneath is the real ciphertext, blurred: there's something here, and nobody can open it.", 4800);
+await cap("Step 3 · Score, sealed", "Judge 1 can read the build. The team underneath is the real ciphertext, blurred: there's something here, and nobody can open it.", 4800);
 await aim(page.locator(".dossier .sealed").first(), 800); await wait(1600);
-await playCue("Step 3 · Score, sealed", "The score goes on chain only as a commitment. It's also sealed to the reviewer's own key, so nobody else can see it, not even the organizer.", 1800);
+await playCue("Step 3 · Score, sealed", "The score goes on chain only as a commitment. It's also sealed to the judge's own key, so nobody else can see it, not even the organizer.", 1800);
 await aim(page.locator(".spanel").first(), 700); await wait(2200);
 for (let i = 0; i < 6; i++) {
   const t = await nextText();
   if (/locks the scores/.test(t)) break;
   const recuse = /steps aside/.test(t);
-  await playCue(recuse ? "Recognised the applicant" : "Step 3 · Score, sealed", recuse ? "Reviewer 2 thinks they know who applicant #1 is, and steps aside. The recusal is public, and that score won't count." : t.replace(/^Next:\s*/, "") + ".", recuse ? 2200 : 900);
+  await playCue(recuse ? "Recognised the applicant" : "Step 3 · Score, sealed", recuse ? `Judge 2 recognises team ${t.match(/#\d+/)?.[0] ?? ""} as a well-known team, and steps aside. The recusal is public, and that score won't count.` : t.replace(/^Next:\s*/, "") + ".", recuse ? 2200 : 900);
   if (recuse) await wait(1600);
 }
 
@@ -175,9 +176,9 @@ for (let i = 0; i < 6; i++) {
 await view("Public"); await pick(0); await aim(page.locator(".spanel").first(), 700);
 await cap("Before the lock", "Seen from outside: three scores are sealed on chain, and none can be read.", 3600);
 await view("Organizer"); await aim(page.locator(".spanel").first(), 600);
-await cap("Before the lock", "The organizer sees the same. Nobody can anchor on anyone else's score.", 3200);
-await view("Reviewer 1"); await aim(page.locator(".spanel").first(), 600);
-await cap("Before the lock", "Each reviewer sees only their own.", 2800);
+await cap("Before the lock", "The organizer sees the same. No judge can follow another.", 3200);
+await view("Judge 1"); await aim(page.locator(".spanel").first(), 600);
+await cap("Before the lock", "Each judge sees only their own.", 2800);
 
 // hold to lock
 await view("Organizer"); await wait(500);
@@ -190,17 +191,17 @@ if (await hold.count()) {
   await compressed(cueDone(prevL), 1200);
 } else await playCue("Step 4 · Lock", "The organizer locks the scores.", 1200);
 
-await playCue("Step 5 · Reveal", "Now each reviewer reveals their scores and salt. Every reader checks them against the sealed commitment.", 1200);
+await playCue("Step 5 · Reveal", "Now each judge reveals their scores and salt. Every reader checks them against the sealed commitment.", 1200);
 await playCue("Step 5 · Reveal", "A score can be revealed or withheld after the lock, never changed.", 1000);
-await playCue("Step 6 · Results", "The organizer publishes the results. Every score is fixed and public, and no name has opened yet.", 1400);
+await playCue("Step 6 · Results", "The organizer publishes the results. The ranking is final and public, and no team name has opened yet.", 1400);
 await aim(page.locator(".spanel").first(), 700); await wait(2400);
 
 // unveil
-await playCue("Step 7 · Unveil", "Only now does Applicant A open their identity envelope to the panel.", 1200);
-await playCue("Step 7 · Unveil", "And Applicant B.", 1000);
-await view("Reviewer 1"); await pick(0); await wait(600);
+await playCue("Step 7 · Unveil", "Only now does Team A open its identity envelope to the judges.", 1200);
+await playCue("Step 7 · Unveil", "And Team B.", 1000);
+await view("Judge 1"); await pick(0); await wait(600);
 await aim(page.locator(".dossier dl.plain").last(), 900);
-await cap("Meet the person", "The panel meets the person after the scores. The identity matches the commitment sealed at application.", 4600);
+await cap("Meet the team", "The judges meet the team after the scores. The identity matches the commitment sealed when they entered.", 4600);
 await pick(1); await wait(2400);
 
 // proof and ledger
@@ -210,10 +211,19 @@ await cap("What the chain proves", "Keys before applications. Scores sealed befo
 await page.keyboard.press("l"); await wait(600);
 await cap("The ledger", "Every step is a 1 uqor transfer to the round's mailbox, hybrid-signed with ML-DSA-87. Anyone can rebuild the round from the explorer.", 5200);
 await page.keyboard.press("Escape"); await wait(400);
+
+// same protocol, any panel: click through the templates in the app
+await cap("Any panel", "That was a hackathon. The protocol is the same for any panel; a template only sets the questions and the words.");
+await page.evaluate(() => { location.hash = "#/new"; }); await page.waitForSelector('[data-act="new-mode"]'); await wait(900);
+for (const m of ["grant", "tender", "hiring", "exam", "hackathon"]) {
+  await click(page.locator(`[data-act="new-mode"][data-mode="${m}"]`), 450);
+  await wait(1300);
+}
+await cap("Any panel", "Grants, tenders, hiring, exams, or your own questions. Every one runs a full rehearsal on testnet.", 2400);
 await ov("caption", null);
 
 await card(`<p class="k">Post-quantum, end to end</p><table><tr><td>Sealed envelopes</td><td>ML-KEM-1024 · QoreSeal</td></tr><tr><td>Key binding</td><td>ML-DSA-87 hybrid signature, verified by the chain</td></tr><tr><td>Every transaction</td><td>secp256k1 + ML-DSA-87 hybrid</td></tr><tr><td>Recipient keys</td><td>QoreChain KEM registry</td></tr></table>`, 6500, true, "Post-quantum end to end. Envelopes sealed with ML-KEM-1024. Keys bound with ML-DSA-87 signatures the chain verifies. Every transaction hybrid-signed. And recipient keys in QoreChain's KEM registry.");
-await card(`<div class="logo"></div><h1>Blind Panel</h1><p class="lead">Judge the work. Meet the person after.</p><p class="meta">blind-until-scored.vercel.app · press Rehearse a round</p>`, 5000, true, "Blind Panel. Judge the work. Meet the person after. Try a round yourself at blind until scored dot vercel dot app.");
+await card(`<div class="logo"></div><h1>Blind Panel</h1><p class="lead">Judge the work. Meet the person after.</p><p class="meta">blind-until-scored.vercel.app · press Rehearse a round</p>`, 5000, true, "Blind Panel. Judge the work. Meet the person after. Rehearse a round yourself at blind until scored dot vercel dot app.");
 
 { const left = voiceEnd + 0.8 - (now() - offset); if (left > 0) await wait(left * 1000); }
 const stopT = now() - offset;

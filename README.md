@@ -2,7 +2,7 @@
 
 **Judge the work. Then meet the person.**
 
-Blind Panel runs blind reviews on QoreChain with post-quantum cryptography. Every application is sealed in two envelopes with ML-KEM-1024. The panel can open the work. Scores are sealed too, so no reviewer can follow another. Names, schools and past employers stay sealed until every score is locked and revealed on chain, and the block order proves it.
+Blind Panel is a post-quantum blind judging protocol on QoreChain, for any panel judging any submission: hackathon entries, grant proposals, tenders, job applications, exam scripts. Every submission is sealed in two envelopes with ML-KEM-1024. The panel can open the work. Scores are sealed too, so no judge can follow another. Who made it stays sealed until every score is locked and revealed on chain, and the block order proves it.
 
 Built for **Build Before Q-Day**, category **Encrypted Apps**. Testnet only (`qorechain-diana`).
 
@@ -10,18 +10,23 @@ The project started as *Blind Until Scored*. On-chain identifiers keep that name
 
 - Live: https://blind-until-scored.vercel.app
 - Code: https://github.com/emer-eth/blind-panel
-- Rehearse a full round in about 90 seconds, with no wallet: open the site and press **Rehearse a round**.
+- Rehearse a full round in about 90 seconds, with no wallet: open the site and press **Rehearse a round**. Every template (hackathon, grant, tender, hiring, exam) has its own rehearsal.
 - Soundcheck (tests a real QoreX wallet): `/soundcheck.html`
 
-## Why order matters
+## Any panel, any submission
 
-Blind review only works if nobody peeks early. Today that rests on trust: someone holds the CVs and promises not to look. Here the order is a fact anyone can check:
+Blind judging only works if nobody peeks early and nobody follows the loudest judge. Today both rest on trust: someone holds the names and promises not to look, and famous names get a head start. Here the order is a fact anyone can check.
 
-| Use | Envelope 1 (opened by the panel) | Envelope 2 (opened after the lock) |
+The protocol never changes: sealed work, sealed scores, a lock, the results, then names. A template only sets the questions, the criteria and the words ("Team" and "Judge" at a hackathon, "Bidder" and "Evaluator" in a tender). Organizers can edit every question or write their own.
+
+| Template | Envelope 1 (opened by the panel) | Envelope 2 (opened after the results) |
 |---|---|---|
-| Hiring | Skills, experience, work sample | Name, contact, school, past employers |
-| Two-envelope tender | Technical proposal | Company and price |
-| Grants, auditions, exam marking | The proposal, performance or script | Who made it |
+| Hackathon | The build: what it does, what to try, the hardest problem | Team, socials, past wins, backers |
+| Grant | The problem and the plan | Team, organisation, past funding |
+| Two-envelope tender | Technical proposal | Company, price and terms |
+| Hiring | Skills, system answers, the take-home | Name, contact, school, past employers |
+| Exam | The script | Student, class and school |
+| Your own | Any questions you set | Whatever should stay sealed |
 
 ## How it works
 
@@ -47,7 +52,7 @@ The page folds the round's transactions in block order and shows what they prove
 
 Sealing the name isn't enough if the work gives the person away: a link, a named employer, a project a reviewer has heard of. Three things push back:
 
-- **Templates.** The organizer sets the questions every applicant answers, with word limits and fixed choices. There are starter templates for hiring, tenders, grants and exams, and every question can be edited. Answers compare like for like and carry fewer personal fingerprints.
+- **Templates.** The organizer sets the questions every applicant answers, with word limits and fixed choices. There are starter templates for hackathons, grants, tenders, hiring and exams, and every question can be edited. Answers compare like for like and carry fewer personal fingerprints.
 - **The leak check.** Before sealing, the page checks the answers against the applicant's own identity envelope: their name, contact, school and employer. It also looks for links, emails, phone numbers, handles and profile sites, highlights what it finds and offers to remove each one. It runs entirely in the browser, before anything is sealed. Sealing with a flagged item needs a second press.
 - **"I think I know who this is."** A reviewer who recognises an applicant steps aside with a `recuse` transaction. Their score for that applicant is withdrawn, or refused if it comes later. The recusal is part of the public record and the lock document.
 
@@ -90,14 +95,14 @@ QoreX signs and broadcasts but doesn't decrypt for websites, and it keeps `MsgRe
 
 ## Rehearsal mode
 
-Judges shouldn't need two wallets to see a blind review, so a rehearsal makes five test wallets in the browser (organizer, two reviewers, two applicants). A small faucet function sends each 0.3 testnet QOR. Each wallet then registers its ML-DSA-87 key, and the reviewers register ML-KEM-1024 keys. You can play each cue by hand, switching who you're seeing the round as, or press **Play to the end**. Every step is a real testnet transaction. The applicants' names are labelled samples.
+Judges shouldn't need two wallets to see a blind review, so a rehearsal makes five test wallets in the browser (organizer, two judges, two entrants). Pick any template; each has its own sample entries, including one with a giveaway for the leak check and one a judge recognises and steps aside from. A small faucet function sends each 0.3 testnet QOR. Each wallet then registers its ML-DSA-87 key, and the reviewers register ML-KEM-1024 keys. You can play each cue by hand, switching who you're seeing the round as, or press **Play to the end**. Every step is a real testnet transaction. The applicants' names are labelled samples.
 
 ## Run it
 
 ```bash
 npm install
 npm run dev            # http://localhost:5199 (the API routes run inside Vite)
-node e2e/rehearsal.mjs # a whole round in a headless browser, on testnet
+node e2e/rehearsal.mjs [hackathon|grant|tender|hiring|exam]  # a whole round in a headless browser, on testnet
 ```
 
 The dev faucet reads `.keys/faucet.json` (git-ignored). `node spike/faucet.mjs` makes and funds it from `.keys/dev.json`.
