@@ -113,8 +113,11 @@ await card(`<p class="k">The problem</p><h2>Judging runs on a promise.</h2><ul><
 // landing
 await cap("The idea", "Blind Panel seals every submission in two envelopes. The panel opens the work. Names open only after every score is final, and the chain proves the order.", 4200);
 for (const [sel, kicker, text, ms] of [
+  [".evidence", "The bias is documented", "Knowing who made something changes how it's judged, and the first visible score anchors the rest. Both are documented.", 4200],
   [".order-list", "The order is the proof", "Seven steps, each a transaction. Their block order shows nobody could peek early.", 4200],
   [".env-cards", "Two envelopes", "Envelope 1 is sealed to every panel key. Envelope 2 is sealed to the applicant alone.", 4000],
+  [".why-admin", "Why not trust an admin?", "An admin can peek at names, quietly edit a score, or let judges follow each other. Here, each of those leaves public evidence in block order.", 4400],
+  [".why-now", "Why now", "The post-quantum standards are final, and a public ledger keeps everything. So the envelopes are post-quantum from day one.", 4000],
   [".use-table", "Any panel, any submission", "Hackathons, grants, tenders, hiring, exams, or your own questions. The protocol never changes.", 3600],
 ]) {
   await page.locator(sel).first().scrollIntoViewIfNeeded().catch(() => {});

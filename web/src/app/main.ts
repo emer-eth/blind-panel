@@ -331,6 +331,15 @@ function home() {
       </div>
     </section>
 
+    <section class="evidence">
+      <div class="sec-head"><h2>The bias is real, and documented.</h2><p class="lede">Knowing who made something changes how it's judged. So does seeing someone else's score first.</p></div>
+      <div class="use-grid three">
+        <div><b>Auditions behind a screen</b><p>When orchestras auditioned players behind a screen, more women advanced to the next round.</p><p class="cite">Goldin &amp; Rouse, <i>American Economic Review</i>, 2000</p></div>
+        <div><b>Names in peer review</b><p>In a controlled experiment, reviewers who could see authors' names favoured famous authors and top institutions.</p><p class="cite">Tomkins, Zhang &amp; Heavlin, <i>PNAS</i>, 2017</p></div>
+        <div><b>The first number wins</b><p>Estimates lean toward the first number people see. On a panel, the first visible score anchors the rest.</p><p class="cite">Tversky &amp; Kahneman, <i>Science</i>, 1974</p></div>
+      </div>
+    </section>
+
     <section class="order">
       <div class="sec-head"><h2>The order is the proof.</h2><p class="lede">Seven steps, each in its own block. An identity that opens before the results block fails the audit, in public.</p></div>
       <ol class="order-list">${ORDER.map(([k, t, b], i) => `<li class="${k === "Lock" ? "lock" : ""}"><span class="o-n mono">${i + 1}</span><div><p class="o-k">${esc(k)}</p><p class="o-t">${esc(t)}</p><p class="o-b">${esc(b)}</p></div></li>`).join("")}</ol>
@@ -350,6 +359,24 @@ function home() {
         <div><b>Leak check before sealing</b><p>Answers are checked against the applicant's own envelope 2, plus links and handles. In the browser, before anything is sealed.</p><p class="g-demo"><mark>Kitty Labs</mark> matches net balances, so six flatmates settle in five transfers. Code: <mark>github.com/kittylabs</mark></p></div>
         <div><b>Same questions for everyone</b><p>Fixed questions, word limits and choices. Answers compare like for like and carry fewer fingerprints.</p></div>
         <div><b>"I recognise this one"</b><p>A judge who knows who made it steps aside on chain. Their score for that entry doesn't count, and the record shows it.</p></div>
+      </div>
+    </section>
+
+    <section class="why-admin">
+      <div class="sec-head"><h2>Why not just trust the admin?</h2><p class="lede">Most blind review runs on a spreadsheet and a promise. Each promise below can be broken without anyone noticing. Here, breaking it leaves public evidence in block order, and entrants can rerun every check themselves.</p></div>
+      <div class="use-grid three">
+        <div><b>Peeking at names</b><p class="was">With an admin: they open the names early and say they didn't.</p><p>Here: names are sealed with ML-KEM-1024. An identity that opens before the results block fails the audit.</p></div>
+        <div><b>Changing a score</b><p class="was">With an admin: a spreadsheet cell is edited quietly.</p><p>Here: each score is a commitment sealed before the lock. A reveal that doesn't match it is rejected by every reader.</p></div>
+        <div><b>Following the loudest judge</b><p class="was">With an admin: judges see each other's scores and drift toward them.</p><p>Here: nobody, the organizer included, can read a score before the lock.</p></div>
+      </div>
+    </section>
+
+    <section class="why-now">
+      <div class="sec-head"><h2>Why now.</h2></div>
+      <div class="use-grid three">
+        <div><b>The standards are final</b><p>NIST published ML-KEM and ML-DSA as federal standards, FIPS 203 and FIPS 204, in August 2024. Blind Panel uses exactly these, through QoreChain's kits.</p></div>
+        <div><b>Sealed today, read tomorrow</b><p>A public ledger keeps everything for good. Encryption a future quantum computer can break would expose today's tender prices and applicants' names later. Harvest now, decrypt later: so the envelopes are post-quantum from day one.</p></div>
+        <div><b>Panels have moved online</b><p>Hackathons, grant programmes and tenders are judged remotely, and some panels now include AI judges. Sealed scores keep every judge, human or model, from anchoring on another.</p></div>
       </div>
     </section>
 

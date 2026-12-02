@@ -288,7 +288,7 @@ a.tx:hover { color: var(--tx); }
 .countdown.shut .cd-v { display: none; }
 
 /* ---------- templates, leak check, recusal ---------- */
-.guard .lede { margin: -6px 0 20px; }
+.guard .lede, .evidence .lede, .why-admin .lede { margin: -6px 0 20px; }
 .use-grid.three { grid-template-columns: repeat(3, 1fr); }
 .qn { display: inline-grid; place-items: center; min-width: 20px; height: 20px; margin-right: 8px; border-radius: 5px; background: var(--s3); color: var(--tx2); font: 500 11px var(--mono); vertical-align: 1px; }
 .env-form .qn, .env.work .qn { background: #ececea; color: var(--ink2); }
@@ -533,7 +533,7 @@ tr.sealed-row.own td:last-child { color: var(--tx3); font: 11px var(--mono); whi
 .sec-head { display: grid; gap: 6px; margin-bottom: 24px; max-width: 720px; }
 .sec-head h2 { margin: 0; font-size: clamp(26px, 3vw, 32px); letter-spacing: -0.035em; }
 .sec-head .lede { margin: 0; font-size: 16px; line-height: 26px; }
-.order, .envs, .guard, .uses { padding: 88px 0 0; }
+.order, .envs, .guard, .uses, .evidence, .why-admin, .why-now { padding: 88px 0 0; }
 .order-list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 8px; counter-reset: o; }
 .order-list li { position: relative; display: grid; gap: 14px; align-content: start; padding: 18px 16px 20px; background: var(--s1); border: 1px solid var(--line); border-radius: 12px; }
 .order-list li.lock { background: var(--s2); border-color: var(--line3); }
@@ -575,7 +575,7 @@ tr.sealed-row.own td:last-child { color: var(--tx3); font: 11px var(--mono); whi
   .ut-h { display: none; }
   .ut-row > span:last-child { justify-self: start; }
   .home .audit { grid-template-columns: 1fr; padding: 20px; }
-  .order, .envs, .guard, .uses { padding-top: 64px; }
+  .order, .envs, .guard, .uses, .evidence, .why-admin, .why-now { padding-top: 64px; }
 }
 .home { overflow-x: clip; }
 
@@ -588,3 +588,8 @@ tr.sealed-row.own td:last-child { color: var(--tx3); font: 11px var(--mono); whi
 .tpl-peek li span{margin-left:8px;font-size:12px;opacity:.55;font-variant-numeric:tabular-nums}
 .tpl-peek .tp-crit li{display:flex;justify-content:space-between;max-width:220px}
 @media (max-width:640px){.tpl-peek{grid-template-columns:1fr}}
+
+/* Evidence, trusted-admin comparison and why-now sections on the landing page */
+.use-grid .cite{font:400 12px var(--mono, ui-monospace, monospace);color:var(--tx3, var(--tx2));margin-top:10px}
+.use-grid .was{color:var(--tx3)}
+.why-admin .use-grid p:not(.was){color:var(--tx)}

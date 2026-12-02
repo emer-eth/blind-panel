@@ -28,6 +28,22 @@ The protocol never changes: sealed work, sealed scores, a lock, the results, the
 | Exam | The script | Student, class and school |
 | Your own | Any questions you set | Whatever should stay sealed |
 
+### The bias is documented
+
+- Orchestras that auditioned players behind a screen advanced more women (Goldin & Rouse, *American Economic Review*, 2000).
+- Reviewers who could see authors' names favoured famous authors and top institutions (Tomkins, Zhang & Heavlin, *PNAS*, 2017).
+- Estimates lean toward the first number people see (Tversky & Kahneman, *Science*, 1974). On a panel, the first visible score anchors the rest.
+
+### Why not just trust the admin?
+
+An admin can open names early, quietly edit a score, or let judges see each other's scores. Each of those breaks the promise without leaving a trace. Here each one leaves public, block-ordered evidence, and entrants can rerun every check themselves.
+
+### Why now
+
+- NIST published ML-KEM and ML-DSA as federal standards (FIPS 203 and FIPS 204) in August 2024.
+- A public ledger keeps everything for good. Tender prices and applicants' names sealed today must survive a future quantum computer: harvest now, decrypt later.
+- Panels are remote, and some include AI judges. Sealed scores keep every judge, human or model, from anchoring on another.
+
 ## How it works
 
 1. **The organizer opens a round.** The round's title, criteria, weights, panel and closing time go in a document; a transaction carries its hash. The page counts down to the close, and any application whose block timestamp is after it is ignored.

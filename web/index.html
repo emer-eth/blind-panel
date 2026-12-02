@@ -6,13 +6,89 @@
     <title>Blind Panel</title>
     <meta name="description" content="Post-quantum blind judging on QoreChain for any panel: hackathons, grants, tenders, hiring, exams. Judge the work first, and prove on chain that names opened only after the scores were locked." />
     <meta name="theme-color" content="#0b0b0d" />
+    <link rel="canonical" href="https://blind-until-scored.vercel.app/" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Blind Panel" />
+    <meta property="og:url" content="https://blind-until-scored.vercel.app/" />
+    <meta property="og:title" content="Blind Panel: judge the work, meet the person after" />
+    <meta property="og:description" content="Post-quantum blind judging on QoreChain for any panel. Submissions and scores are sealed; names open only after every score is locked, and the chain proves the order." />
+    <meta property="og:image" content="https://blind-until-scored.vercel.app/og.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="Blind Panel: a sealed submission, with names opening only after the results block." />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Blind Panel: judge the work, meet the person after" />
+    <meta name="twitter:description" content="Post-quantum blind judging on QoreChain for hackathons, grants, tenders, hiring and exams." />
+    <meta name="twitter:image" content="https://blind-until-scored.vercel.app/og.png" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Geist:wght@100..900&family=Geist+Mono:wght@400..600&display=swap" rel="stylesheet" />
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230b0b0d'/%3E%3Ccircle cx='16' cy='16' r='9' fill='none' stroke='%23ededef' stroke-width='2'/%3E%3Cpath d='M16 7a9 9 0 0 1 0 18z' fill='%23ededef'/%3E%3C/svg%3E" />
   </head>
   <body>
-    <div id="app"></div>
+    <!-- The app replaces this on load. It is the same page as plain HTML, for readers without JavaScript, crawlers and link previews. -->
+    <div id="app">
+      <header class="top"><a class="mark" href="/"><span>Blind Panel</span></a>
+        <nav class="nav"><a href="#/rehearse/hackathon">Rehearse</a> <a href="#/new">New round</a> <a href="/soundcheck.html">Soundcheck</a> <a href="https://github.com/emer-eth/blind-panel">Source</a></nav>
+      </header>
+      <main class="home">
+        <section class="hero"><div class="hero-copy">
+          <p class="eyebrow">Post-quantum blind judging on QoreChain</p>
+          <h1>Judge the work.<br><em>Meet the person after.</em></h1>
+          <p class="lede">For any panel judging any submission: hackathon entries, grant proposals, tenders, job applications, exam scripts. Every submission is sealed in two envelopes. The panel reads the work, scores it blind and locks the scores on chain. Names open only after that block, and anyone can check the order.</p>
+          <p class="cta"><a class="btn ink" href="#/rehearse/hackathon">Rehearse a round</a> <a class="btn ghost" href="https://github.com/emer-eth/blind-panel">Read the code</a></p>
+          <p class="fine">Rehearsals run on the real QoreChain testnet with five test wallets made in your browser. No wallet needed.</p>
+        </div></section>
+
+        <section class="evidence"><h2>The bias is real, and documented.</h2>
+          <ul>
+            <li><b>Auditions behind a screen.</b> When orchestras auditioned players behind a screen, more women advanced (Goldin &amp; Rouse, American Economic Review, 2000).</li>
+            <li><b>Names in peer review.</b> Reviewers who could see authors' names favoured famous authors and top institutions (Tomkins, Zhang &amp; Heavlin, PNAS, 2017).</li>
+            <li><b>The first number wins.</b> Estimates lean toward the first number people see (Tversky &amp; Kahneman, Science, 1974). On a panel, the first visible score anchors the rest.</li>
+          </ul>
+        </section>
+
+        <section class="order"><h2>The order is the proof.</h2>
+          <ol>
+            <li>The organizer opens the round: questions, weights and the panel, fixed in one signed transaction.</li>
+            <li>Judges bind ML-KEM-1024 sealing keys to their accounts with ML-DSA-87 signatures the chain verifies.</li>
+            <li>Entrants seal two envelopes: the work to the panel, who they are to themselves, with a SHA-256 commitment on chain.</li>
+            <li>Judges score the work, sealed. Nobody, the organizer included, sees a score before the lock.</li>
+            <li>The organizer locks the scores in one transaction.</li>
+            <li>Judges reveal; every score must match its commitment. The results are published while every name is still sealed.</li>
+            <li>Entrants unveil to the panel, after the results block.</li>
+          </ol>
+        </section>
+
+        <section class="why-admin"><h2>Why not just trust the admin?</h2>
+          <ul>
+            <li><b>Peeking at names.</b> An admin can open names early and say they didn't. Here, an identity that opens before the results block fails the audit.</li>
+            <li><b>Changing a score.</b> A spreadsheet cell can be edited quietly. Here, each score is a commitment sealed before the lock.</li>
+            <li><b>Following the loudest judge.</b> Here, nobody can read a score before the lock.</li>
+          </ul>
+        </section>
+
+        <section class="why-now"><h2>Why now.</h2>
+          <ul>
+            <li><b>The standards are final.</b> NIST published ML-KEM and ML-DSA as FIPS 203 and FIPS 204 in August 2024.</li>
+            <li><b>Sealed today, read tomorrow.</b> A public ledger keeps everything. Harvest now, decrypt later is why the envelopes are post-quantum from day one.</li>
+            <li><b>Panels have moved online,</b> some with AI judges. Sealed scores keep every judge, human or model, from anchoring on another.</li>
+          </ul>
+        </section>
+
+        <section class="uses"><h2>Any panel. Any submission.</h2>
+          <ul>
+            <li><b>Hackathons:</b> the build first; team, socials and past wins after the results.</li>
+            <li><b>Grants:</b> the problem and the plan first; team and past funding after.</li>
+            <li><b>Tenders:</b> the technical proposal first; bidder and price after.</li>
+            <li><b>Hiring:</b> skills and the take-home first; name, school and past employers after.</li>
+            <li><b>Exams:</b> the script first; the student after.</li>
+            <li><b>Your own:</b> any questions you set.</li>
+          </ul>
+        </section>
+      </main>
+      <footer class="foot">Testnet only (qorechain-diana) · ML-KEM-1024 via QoreSeal · ML-DSA-87 via QoreSign · <a href="https://github.com/emer-eth/blind-panel">source</a></footer>
+    </div>
     <script type="module" src="/src/app/main.ts"></script>
   </body>
 </html>
