@@ -1,0 +1,6 @@
+video/
+e2e/shots/
+node_modules/
+dist/
+.keys/
+.env*

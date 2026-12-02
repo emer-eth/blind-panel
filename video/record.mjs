@@ -10,7 +10,8 @@ import { execFileSync } from "node:child_process";
 
 const URL = process.env.URL ?? "https://blind-until-scored.vercel.app/";
 const OUT = new globalThis.URL("./", import.meta.url).pathname;
-const FR = `${OUT}frames/`;
+// Frames are big and disposable, so they live in the system temp folder, never in the project (or a deploy).
+const FR = `${(await import("node:os")).tmpdir()}/blind-panel-frames/`;
 rmSync(FR, { recursive: true, force: true }); mkdirSync(FR, { recursive: true });
 
 const browser = await chromium.launch({ ...(process.env.CHROME ? { executablePath: process.env.CHROME } : {}), args: ["--force-color-profile=srgb"] });
